@@ -195,17 +195,17 @@ In pi, `/oracle-vector-agent` shows the savings of the current session.
 | --- | --- |
 | [Oracle AI Database 26ai](https://www.oracle.com/database/free/) | Stores original tool output, statistics, and compaction plans; runs the ONNX models |
 | [`oracledb`](https://oracle.github.io/python-oracledb/) | Python driver for schema setup, reranking, and persistence |
-| [`oracleagentmemory` (OAMP)](https://github.com/oracle/oracle-agent-memory) | Optional memory of tasks and compactions across a session |
-| [`langchain-oracledb`](https://github.com/oracle/langchain-oracle) | Optional `OracleVS` recall for long lists |
-| [`langgraph-oracledb`](https://github.com/oracle/langchain-oracle) | `OracleSaver` checkpoints and `OracleStore` plans for LangGraph apps |
+| [`oracleagentmemory` (OAMP)](https://docs.oracle.com/en/database/oracle/agent-memory/) | Optional memory of tasks and compactions across a session |
+| [`langchain-oracledb`](https://github.com/oracle/langchain-oracle/tree/main/libs/oracledb) | Optional `OracleVS` recall for long lists |
+| [`langgraph-oracledb`](https://github.com/oracle/langchain-oracle/tree/main/libs/langgraph-oracledb) | `OracleSaver` checkpoints and `OracleStore` plans for LangGraph apps |
 | [`onnx2oracle`](https://github.com/jasperan/onnx2oracle) | Loads open-source ONNX embedding and reranker models into Oracle |
 
 Default in-database models:
 
-- `MS_MARCO_MINILM_L_12_V2`: `cross-encoder/ms-marco-MiniLM-L-12-v2` reranker (134.3 MB ONNX, Apache-2.0).
-- `ALL_MINILM_L6_V2`: `sentence-transformers/all-MiniLM-L6-v2` embedding (90.7 MB ONNX, 384 dimensions, Apache-2.0).
+- `MS_MARCO_MINILM_L_12_V2`: [`cross-encoder/ms-marco-MiniLM-L-12-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L12-v2) reranker (134.3 MB ONNX, Apache-2.0).
+- `ALL_MINILM_L6_V2`: [`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) embedding (90.7 MB ONNX, 384 dimensions, Apache-2.0).
 
-Optional higher-quality reranker: `MS_MARCO_ELECTRA_BASE` (`cross-encoder/ms-marco-electra-base`, 438.8 MB, Apache-2.0). Load it with `onnx2oracle` and set `ORACLE_VECTOR_AGENT_RERANKER_MODEL=MS_MARCO_ELECTRA_BASE`; it is slower per line.
+Optional higher-quality reranker: `MS_MARCO_ELECTRA_BASE` ([`cross-encoder/ms-marco-electra-base`](https://huggingface.co/cross-encoder/ms-marco-electra-base), 438.8 MB, Apache-2.0). Load it with `onnx2oracle` and set `ORACLE_VECTOR_AGENT_RERANKER_MODEL=MS_MARCO_ELECTRA_BASE`; it is slower per line.
 
 ## Documentation
 
