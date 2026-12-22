@@ -184,6 +184,9 @@ def _create_database_user(system_conn: oracledb.Connection, user: str, password:
         "CREATE SEQUENCE",
         "CREATE TRIGGER",
         "CREATE MINING MODEL",
+        # Oracle Agent Memory: its store is a property graph with cleanup jobs.
+        "CREATE PROPERTY GRAPH",
+        "CREATE JOB",
     ):
         cur.execute(f"GRANT {privilege} TO {user}")
     try:

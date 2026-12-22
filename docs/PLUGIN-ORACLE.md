@@ -67,7 +67,7 @@ Ranking is one SQL statement per result: the candidate lines travel as a JSON ar
 
 ## Privileges
 
-`CREATE SESSION`, `CREATE TABLE`, `CREATE MINING MODEL`, `EXECUTE` on `DBMS_VECTOR`, and a tablespace quota. `up` also grants `CREATE VIEW`, `CREATE PROCEDURE`, `CREATE SEQUENCE`, and `CREATE TRIGGER` to its own user, which Oracle Agent Memory needs.
+`CREATE SESSION`, `CREATE TABLE`, `CREATE MINING MODEL`, `EXECUTE` on `DBMS_VECTOR`, and a tablespace quota. `up` also grants `CREATE VIEW`, `CREATE PROCEDURE`, `CREATE SEQUENCE`, `CREATE TRIGGER`, `CREATE PROPERTY GRAPH`, and `CREATE JOB` to its own user, which Oracle Agent Memory needs.
 
 ## Limits
 
