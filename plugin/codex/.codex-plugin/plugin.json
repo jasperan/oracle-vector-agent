@@ -1,0 +1,31 @@
+{
+  "name": "oracle-vector-agent",
+  "version": "0.3.0",
+  "license": "MIT",
+  "description": "Shapes long tool results with an in-database ranker in Oracle AI Database and keeps every original recallable.",
+  "author": {
+    "name": "jasperan",
+    "url": "https://github.com/jasperan"
+  },
+  "homepage": "https://github.com/jasperan/oracle-vector-agent",
+  "repository": "https://github.com/jasperan/oracle-vector-agent",
+  "keywords": [
+    "oracle",
+    "database",
+    "context",
+    "tokens"
+  ],
+  "hooks": "./hooks/hooks.json",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Oracle Vector Agent",
+    "shortDescription": "Shorter tool results, nothing lost",
+    "longDescription": "Shapes long tool results with an in-database ranker in Oracle AI Database and keeps every original recallable.",
+    "developerName": "jasperan",
+    "category": "Productivity",
+    "capabilities": [
+      "Read"
+    ],
+    "websiteURL": "https://github.com/jasperan/oracle-vector-agent"
+  }
+}

@@ -1,0 +1,129 @@
+"""Classify a tool result into a shaping family."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import PurePath
+
+from .signals import is_log_level, is_timestamped
+from .types import ShapeInput
+
+TEST_REPORT = "test_report"
+STRUCTURED = "structured"
+READ_SOURCE = "read_source"
+READ_DOCS = "read_docs"
+SEARCH = "search"
+DIFF = "diff"
+LOG = "log"
+TEXT = "text"
+
+TABLE_EXTENSIONS = {".csv": ",", ".tsv": "\t"}
+# Captured output: read for its evidence, never edited.
+OUTPUT_EXTENSIONS = {".log", ".out", ".err"}
+_SOURCE_EXTENSIONS = {
+    ".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go",
+    ".rs", ".java", ".kt", ".kts", ".c", ".h", ".cc", ".cpp", ".hpp",
+    ".cs", ".rb", ".php", ".swift", ".scala", ".lua", ".sql", ".sh",
+    ".bash", ".zsh", ".ps1", ".vue", ".svelte",
+}
+_DOC_EXTENSIONS = {".md", ".mdx", ".rst", ".txt", ".adoc", ".org"}
+_SEARCH_TOOLS = {"grep", "find", "glob", "search", "rg", "ripgrep"}
+
+_TEST_COMMAND_RE = re.compile(
+    r"(?:^|[\s;&|/(])(?:pytest|py\.test|unittest|tox|nox|vitest|jest|mocha|ctest|rspec|phpunit|"
+    r"(?:go|cargo|deno|bun|dotnet|make|mvn|gradlew?|npm|pnpm|yarn)\s+(?:run\s+)?test|node\s+--test)(?=$|[\s:;&|)])",
+    re.IGNORECASE,
+)
+# One of these lines identifies a test runner on its own.
+_RUNNER_BANNER_RE = re.compile(
+    r"test session starts|short test summary info|^test result: |^Ran \d+ tests? in |"
+    r"^\s*Tests?:\s+\d+ \w+|Tests run: \d+|^\d+ examples?, \d+ failures?|^TAP version|"
+    r"^=+ .*\d+ (?:passed|failed|error).* =+$|^\s*\d+ (?:passing|failing)\b",
+    re.MULTILINE,
+)
+# Per-test status lines; a few of them together identify a runner.
+_TEST_STATUS_RE = re.compile(
+    r"^\S+::\S.*\b(?:PASSED|FAILED|ERROR|SKIPPED)\b|^\s*--- (?:PASS|FAIL|SKIP):|^(?:ok|FAIL)\s+\S+\s+[\d.(]|"
+    r"^test \S+ \.\.\. |^\s*[✓✔✕✗×]\s|^(?:not )?ok \d+\b|^\d+ (?:passed|failed)\b|^(?:PASS|FAIL)\s+\S+\.\w+",
+    re.MULTILINE,
+)
+_DIFF_RE = re.compile(r"^diff --git |^--- \S.*\n\+\+\+ \S.*\n@@ ", re.MULTILINE)
+_READER_RE = re.compile(r"^(?:do\s+|then\s+)?(?:cat|sed|nl|head|tail|bat|less|more)\b")
+_SEGMENT_RE = re.compile(r"&&|\|\||[;\n]")
+_EXTENSION_RE = re.compile(r"\.[A-Za-z][A-Za-z0-9]*\b")
+_DECLARED_RE = re.compile(r"^\s*(?:def |class |function |export |func |fn )", re.MULTILINE)
+_HEADING_RE = re.compile(r"^#{1,6}\s+\S", re.MULTILINE)
+
+
+def is_json(text: str) -> bool:
+    if not text.lstrip().startswith(("{", "[")):
+        return False
+    try:
+        json.loads(text)
+    except ValueError:
+        return False
+    return True
+
+
+def read_extension(input_: ShapeInput) -> str | None:
+    """Return the extension of the file this call displays.
+
+    ``None`` means the call is not a file read. An empty string is a read of a
+    file without a recognizable extension. Shell commands count only when the
+    program that prints is itself a file reader: ``python app.py | tail`` shows
+    program output, not source.
+    """
+    if input_.tool == "read":
+        return PurePath(input_.path or "").suffix.lower()
+    if input_.tool != "bash" or not input_.command:
+        return None
+    for segment in _SEGMENT_RE.split(input_.command):
+        reader = segment.split("|", 1)[0].strip()
+        if not _READER_RE.match(reader):
+            continue
+        # `for f in src/*.py; do cat "$f"` names the files outside the reader.
+        haystack = input_.command if "$" in reader else reader
+        found = [match.group(0).lower() for match in _EXTENSION_RE.finditer(haystack)]
+        known = _SOURCE_EXTENSIONS | _DOC_EXTENSIONS | TABLE_EXTENSIONS.keys()
+        return next((ext for ext in found if ext in known), found[0] if found else "")
+    return None
+
+
+def _is_test_report(text: str, command: str) -> bool:
+    if _RUNNER_BANNER_RE.search(text):
+        return True
+    statuses = sum(1 for _ in _TEST_STATUS_RE.finditer(text))
+    return statuses >= (1 if _TEST_COMMAND_RE.search(command) else 4)
+
+
+def _is_log(lines: list[str]) -> bool:
+    sample = lines[:300]
+    hits = sum(1 for line in sample if is_timestamped(line) or is_log_level(line))
+    return len(lines) >= 8 and hits >= 0.35 * len(sample)
+
+
+def classify_output(input_: ShapeInput, lines: list[str]) -> str:
+    """Return the primary shaping family for a tool result."""
+    if input_.tool in _SEARCH_TOOLS:
+        return SEARCH
+    text = "\n".join(lines)
+    extension = read_extension(input_)
+    if extension in _SOURCE_EXTENSIONS:
+        return READ_SOURCE
+    if extension in _DOC_EXTENSIONS:
+        return READ_DOCS
+    if extension in TABLE_EXTENSIONS or is_json(text):
+        return STRUCTURED
+    if input_.tool == "read":
+        if _is_log(lines):
+            return LOG
+        if extension == "" and _HEADING_RE.search(text):
+            return READ_DOCS
+        if extension == "" and _DECLARED_RE.search(text):
+            return READ_SOURCE
+        return TEXT
+    if _DIFF_RE.search(text):
+        return DIFF
+    if _is_test_report(text, input_.command or ""):
+        return TEST_REPORT
+    return LOG if _is_log(lines) else TEXT

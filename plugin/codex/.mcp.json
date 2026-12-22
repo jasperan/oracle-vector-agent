@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "oracle-vector-agent": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec \"${ORACLE_VECTOR_AGENT_HOME:-$HOME/.oracle-vector-agent}/bin/oracle-vector-agent\" mcp"
+      ]
+    }
+  }
+}

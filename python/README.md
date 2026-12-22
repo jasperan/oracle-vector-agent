@@ -1,0 +1,63 @@
+# oracle-vector-agent
+
+The Python engine behind [Oracle Vector Agent](../README.md): it shortens tool results, ranks lines with an ONNX model inside Oracle AI Database, and compacts conversations.
+
+## Set up
+
+```bash
+uv sync --extra dev
+../plugin/bin/oracle-vector-agent up      # or: setup --user … --host-dsn … --load-models
+```
+
+## Use
+
+```python
+from oracle_vector_agent import OracleConfig, VectorAgent
+
+agent = VectorAgent(OracleConfig.from_env(), session_id="my-session")
+
+result = agent.shape(
+    {"tool": "bash", "command": "pytest tests/", "text": raw_output},
+    messages=conversation,            # OpenAI, Anthropic, or LangChain messages
+)
+result.text                           # what the model should see
+result.artifact_ref                   # "local://000101.log:1-86", or None if unchanged
+
+agent.read_artifact("local://000101.log:9-80")["text"]
+agent.rank_items(lines, query="fix the failing token refresh test")
+compacted, plan = agent.compact(conversation, target_tokens=64_000)
+agent.recall("why does token refresh fail")
+agent.stats()
+agent.close()
+```
+
+`shape` raises when the original cannot be stored. Keep the original result in that case, or let `ShapedTool` do it:
+
+```python
+from oracle_vector_agent import ShapedTool
+
+@ShapedTool(agent, tool="bash")
+def run(command: str) -> str: ...
+```
+
+`enable_vector=False` and `enable_memory=False` skip `OracleVS` and Oracle Agent Memory, which start more slowly. The coding agent adapters use neither.
+
+### LangGraph
+
+```python
+from oracle_vector_agent.oracle.langgraph import make_pre_model_hook
+
+create_react_agent(model, tools, pre_model_hook=make_pre_model_hook(agent, target_tokens=64_000))
+```
+
+The graph keeps the full history; only the model's input shrinks. `VectorAgentGraph` in the same module is a small graph with Oracle checkpoints.
+
+## Test
+
+```bash
+.venv/bin/python -m pytest -q
+ORACLE_VECTOR_AGENT_TEST_ORACLE_DSN='user/password@host:port/service' .venv/bin/python -m pytest -q
+.venv/bin/python -m oracle_vector_agent bench
+```
+
+`bench --tune` also searches the ranker's calibration.

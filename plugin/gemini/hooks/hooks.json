@@ -1,0 +1,29 @@
+{
+  "hooks": {
+    "BeforeAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "oracle-vector-agent",
+            "command": "sh -c 'exec \"${ORACLE_VECTOR_AGENT_HOME:-$HOME/.oracle-vector-agent}/bin/oracle-vector-agent\" hook gemini'",
+            "timeout": 30000
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "run_shell_command|read_file|read_many_files|grep_search|search_file_content|glob|list_directory|mcp_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "name": "oracle-vector-agent",
+            "command": "sh -c 'exec \"${ORACLE_VECTOR_AGENT_HOME:-$HOME/.oracle-vector-agent}/bin/oracle-vector-agent\" hook gemini'",
+            "timeout": 30000
+          }
+        ]
+      }
+    ]
+  }
+}

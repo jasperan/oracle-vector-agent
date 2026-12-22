@@ -1,0 +1,53 @@
+{
+  "name": "oracle-vector-agent",
+  "version": "0.3.0",
+  "license": "MIT",
+  "type": "module",
+  "description": "Oracle Vector Agent: in-database context shaping, tool-output ranking, and compaction for coding agents",
+  "scripts": {
+    "test": "node --test plugin/tests/harness.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "keywords": [
+    "ai-agent",
+    "claude-code",
+    "cline-plugin",
+    "codex",
+    "coding-agent",
+    "context-compaction",
+    "context-engineering",
+    "gemini-cli",
+    "langchain-oracledb",
+    "langgraph-oracledb",
+    "mcp",
+    "oamp",
+    "onnx",
+    "opencode-plugin",
+    "oracle",
+    "oracle-26ai",
+    "oracle-ai-database",
+    "oracleagentmemory",
+    "pi-package",
+    "qwen-code",
+    "reranker",
+    "token-reduction",
+    "tool-output-shaping"
+  ],
+  "pi": {
+    "extensions": [
+      "./plugin/pi/extension.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "repository": "github:jasperan/oracle-vector-agent",
+  "homepage": "https://github.com/jasperan/oracle-vector-agent",
+  "cline": {
+    "plugins": [
+      "./plugin/cline/index.ts"
+    ]
+  }
+}

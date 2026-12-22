@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-marketplace.json",
+  "name": "oracle-vector-agent",
+  "owner": {
+    "name": "jasperan",
+    "url": "https://github.com/jasperan/oracle-vector-agent"
+  },
+  "metadata": {
+    "description": "Token-lean tool results for coding agents on Oracle AI Database.",
+    "version": "0.3.0"
+  },
+  "plugins": [
+    {
+      "name": "oracle-vector-agent",
+      "source": "./plugin/claude",
+      "description": "Shapes long tool results with an in-database ranker in Oracle AI Database and keeps every original recallable.",
+      "category": "database",
+      "keywords": [
+        "oracle",
+        "database",
+        "context",
+        "tokens"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,289 @@
+"""Tests against a live Oracle schema with the ONNX models loaded."""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+import pytest
+
+from oracle_vector_agent.oracle import OracleArtifactStore, OracleOnnxReranker
+from oracle_vector_agent.oracle.embedder import OracleOnnxEmbedder
+from oracle_vector_agent.oracle.langgraph import VectorAgentGraph, make_pre_model_hook
+from oracle_vector_agent.oracle.reranker import model_exists, model_size_bytes
+from oracle_vector_agent.oracle.vector import OracleVectorIndex
+from oracle_vector_agent.plugin import ShapedTool, VectorAgent
+from oracle_vector_agent.shaping.types import ShapeInput
+
+pytestmark = pytest.mark.integration
+
+ROOT = Path(__file__).resolve().parents[2]
+QUERY = "fix the failing token refresh test"
+
+
+@pytest.fixture
+def agent(oracle_conn, session_id):
+    agent = VectorAgent(conn=oracle_conn, session_id=session_id, enable_vector=False, enable_memory=False)
+    yield agent
+    agent.close()
+
+
+def test_output() -> str:
+    lines = [f"tests/a.py::test_pass_{i} PASSED" for i in range(60)]
+    return "\n".join(
+        [
+            "============================= test session starts ==============================",
+            *lines,
+            "=================================== FAILURES ===================================",
+            "E       assert 200 == 401",
+            "FAILED tests/test_auth.py::test_expired_token - assert 200 == 401",
+            "========================= 60 passed, 1 failed in 0.42s ==========================",
+        ]
+    )
+
+
+test_output.__test__ = False
+
+
+def log_output() -> str:
+    lines = [f"2026-12-21 INFO request {i} served in {i % 7} ms" for i in range(120)]
+    lines[73] = "2026-12-21 ERROR token refresh failed: 401 unauthorized for user ada"
+    return "\n".join(lines)
+
+
+def test_artifacts_and_stats(oracle_conn, session_id):
+    store = OracleArtifactStore(oracle_conn)
+    artifact_id = store.save_artifact(session_id, "call-1", "bash", "hello\nline 2")
+    assert store.get_artifact(artifact_id).text == "hello\nline 2"
+    store.record_event(session_id, "call-1", "bash", "pytest", 100, 40, ["tests"], {"x": 1})
+    stats = store.stats(session_id)
+    assert (stats["events"], stats["saved_tokens"], stats["artifacts"]) == (1, 60, 1)
+
+
+def test_oversized_and_multibyte_labels_fit_their_columns(oracle_conn, session_id):
+    store = OracleArtifactStore(oracle_conn)
+    artifact_id = store.save_artifact(session_id, "c" * 300, "é" * 200, "日本語" * 50_000)
+    assert store.get_artifact(artifact_id).text == "日本語" * 50_000
+
+
+def test_prune_deletes_only_old_rows(oracle_conn, session_id):
+    store = OracleArtifactStore(oracle_conn)
+    old = store.save_artifact(session_id, "old", "bash", "old")
+    new = store.save_artifact(session_id, "new", "bash", "new")
+    oracle_conn.cursor().execute(
+        "UPDATE vector_agent_artifacts SET created_at = SYSTIMESTAMP - INTERVAL '90' DAY WHERE id = :id", id=old
+    )
+    oracle_conn.commit()
+    assert store.prune(60)["artifacts"] >= 1
+    assert store.get_artifact(old) is None and store.get_artifact(new) is not None
+
+
+def test_artifact_ranges(agent, session_id):
+    text = "\n".join(f"line {i}" for i in range(1, 11))
+    ref = f"local://{agent.store.save_artifact(session_id, None, 'bash', text):06d}.log"
+    found = agent.read_artifact(f"{ref}:3-5")
+    assert (found["text"], found["start"], found["end"], found["truncated"]) == ("line 3\nline 4\nline 5", 3, 5, False)
+    assert agent.read_artifact(ref, offset=8, limit=2)["text"] == "line 8\nline 9"
+    assert agent.read_artifact(f"{ref}:4-9", offset=2, limit=1)["text"] == "line 5"
+    with pytest.raises(ValueError, match="outside"):
+        agent.read_artifact(f"{ref}:40-50")
+    with pytest.raises(ValueError, match="not found"):
+        agent.read_artifact("local://999999999.log")
+
+
+def test_reranker_prefers_relevant_text(oracle_conn):
+    assert model_exists(oracle_conn, "MS_MARCO_MINILM_L_12_V2")
+    assert model_size_bytes(oracle_conn, "MS_MARCO_MINILM_L_12_V2") > 0
+    reranker = OracleOnnxReranker(oracle_conn)
+    scores = reranker.probabilities(QUERY, ["navbar css", "test_token_refresh FAILED expected 200 got 401"])
+    assert scores[1] > scores[0]
+
+
+def test_blank_and_multibyte_lines_do_not_disable_the_ranker(oracle_conn):
+    scores = OracleOnnxReranker(oracle_conn).raw_scores("why did login fail", ["login failed", "", "日本語" * 1300])
+    assert len(scores) == 3 and scores[0] > scores[1]
+
+
+def test_vector_recall_and_scratch_cleanup(oracle_conn, session_id):
+    index = OracleVectorIndex(oracle_conn, OracleOnnxEmbedder(oracle_conn))
+    items = [f"unrelated styling note {i}" for i in range(30)]
+    items[4] = ""
+    items[17] = "token refresh fails with 401 when the access token expires"
+    ranked = index.two_stage_rank("why does token refresh fail", items, OracleOnnxReranker(oracle_conn), k=5)
+    assert ranked[0][0] == 17
+    cursor = oracle_conn.cursor()
+    cursor.execute(f"SELECT COUNT(*) FROM {index.table_name} WHERE JSON_VALUE(metadata, '$.session_id') = 'scratch'")
+    assert cursor.fetchone()[0] == 0
+
+
+def test_shape_and_recall_round_trip(agent):
+    messages = [{"role": "user", "content": QUERY}]
+    tests = agent.shape({"tool": "bash", "command": "pytest tests/", "text": test_output()}, messages=messages)
+    assert "test_expired_token" in tests.text and "test_pass_0 PASSED" not in tests.text
+    log = agent.shape({"tool": "bash", "command": "cat app.log", "text": log_output()}, messages=messages)
+    assert "401 unauthorized" in log.text
+    assert agent.read_artifact(log.artifact_ref)["text"] == log_output()
+    assert agent.scorer.usage.calls >= 1 and not agent.scorer.usage.failures
+    stats = agent.stats()
+    assert stats["shaped"] == 2 and stats["saved_tokens"] > 0
+
+
+def test_shaped_tool_decorator(agent):
+    @ShapedTool(agent, tool="bash")
+    def run(command: str) -> str:
+        return log_output()
+
+    assert "401 unauthorized" in run(command="cat app.log")
+    assert len(run(command="cat app.log")) < len(log_output()) / 3
+
+
+def test_rank_items_with_vector_recall(oracle_conn, session_id):
+    agent = VectorAgent(conn=oracle_conn, session_id=session_id, enable_memory=False, vector_threshold=10)
+    items = [f"unrelated filler line {i}" for i in range(30)]
+    items[17] = "tests/test_auth.py::test_token_refresh FAILED expected 200 got 401"
+    scores = agent.rank_items(items, query=QUERY)
+    assert max(range(30), key=lambda i: scores[i]) == 17
+
+
+def conversation(turns: int = 8) -> list[dict]:
+    return [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": f"turn {i} token refresh " + "x y " * 100}
+        for i in range(turns)
+    ]
+
+
+def test_compaction_uses_the_ranker(agent):
+    messages = conversation(30)
+    compacted, plan = agent.compact(messages, query="token refresh", target_tokens=1000)
+    assert plan.used_ranker and plan.tokens_after <= 1000 < plan.tokens_before
+    assert compacted[-1] is messages[-1]
+    assert agent.stats()["compactions"] == 1
+
+
+def test_pre_model_hook(agent):
+    hook = make_pre_model_hook(agent, target_tokens=300)
+    short = conversation(1)
+    assert hook({"messages": short}) == {"llm_input_messages": short}
+    assert 0 < len(hook({"messages": conversation()})["llm_input_messages"]) < 8
+
+
+def test_langgraph_checkpoints_and_plans(agent, oracle_config, session_id):
+    with VectorAgentGraph(agent, oracle_config) as graph:
+        result = graph.invoke(
+            {
+                "messages": [{"role": "user", "content": QUERY}],
+                "shape_input": {"tool": "bash", "command": "pytest tests/", "text": test_output(), "tool_call_id": "c1"},
+            }
+        )
+        assert result["shape_result"]["out_tokens"] < result["shape_result"]["in_tokens"]
+        assert result["messages"][-1]["tool_call_id"] == "c1"
+        assert graph.checkpoint() is not None
+        result = graph.invoke({"messages": conversation(), "compact_request": {"target_tokens": 300}})
+        assert result["compaction"]["tokens_after"] < result["compaction"]["tokens_before"]
+        assert graph.compaction_plans()
+
+
+def test_agent_memory_recall(oracle_conn, session_id):
+    agent = VectorAgent(conn=oracle_conn, session_id=session_id, enable_vector=False)
+    assert agent.memory is not None
+    agent.shape(
+        ShapeInput(tool="bash", command="cat app.log", text=log_output()),
+        messages=[{"role": "user", "content": "find out why token refresh returns 401"}],
+    )
+    results = agent.recall("token refresh", max_results=3)
+    assert any("token refresh" in result["content"] for result in results)
+
+
+@pytest.fixture
+def worker_env(oracle_dsn, tmp_path) -> dict[str, str]:
+    return {
+        **os.environ,
+        "PYTHONPATH": str(ROOT / "python" / "src"),
+        "ORACLE_VECTOR_AGENT_DSN": oracle_dsn,
+        "ORACLE_VECTOR_AGENT_HOME": str(tmp_path),
+        "ORACLE_VECTOR_AGENT_PYTHON": sys.executable,
+    }
+
+
+def test_worker_protocol(worker_env, session_id):
+    text = log_output() + "\n" + "2026-12-21 ERROR separator \u2028 kept"
+    requests = [
+        {"id": 1, "op": "shape", "session_id": session_id, "input": {"tool": "bash", "command": "cat a.log", "text": text}},
+        {"id": 2, "op": "nope"},
+        {"id": 3, "op": "stats", "session_id": session_id},
+        {"id": 4, "op": "ping", "deadline": 1.0},
+    ]
+    result = subprocess.run(
+        [sys.executable, "-m", "oracle_vector_agent", "worker"],
+        input="".join(json.dumps(request) + "\n" for request in requests),
+        env=worker_env, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0 and result.stdout.isascii()
+    ready, shaped, unknown, stats, expired = map(json.loads, result.stdout.splitlines())
+    assert ready["event"] == "ready"
+    assert "\u2028" in shaped["result"]["text"] and shaped["result"]["steps"] == ["window"]
+    assert unknown["ok"] is False and "nope" in unknown["error"]
+    assert stats["result"]["events"] == 1
+    assert "deadline" in expired["error"]
+
+
+def test_worker_reconnects_after_a_lost_connection(oracle_config, oracle_conn, session_id):
+    import argparse
+
+    from oracle_vector_agent.worker import Service
+
+    args = argparse.Namespace(
+        dsn=oracle_config.conn_string(), session=session_id, reranker_model=None, alpha=1.0,
+        temperature=3.3, max_rerank_items=60, vector=False, memory=False,
+    )
+    service = Service(args)
+    try:
+        service._agent.conn.close()
+        answer = json.loads(service.respond(json.dumps({"id": 1, "op": "stats"})))
+        assert answer["ok"] is True
+    finally:
+        service.close()
+
+
+def test_hooks_share_one_daemon_that_exits_when_idle(worker_env, tmp_path, session_id):
+    path = Path("/tmp") / f"ova-test-{uuid.uuid4().hex[:8]}.sock"
+    command = [sys.executable, "-m", "oracle_vector_agent", "daemon", "--socket", str(path), "--idle", "3"]
+    daemons = [subprocess.Popen(command, env=worker_env) for _ in range(3)]
+    try:
+        deadline = time.monotonic() + 30
+        while not path.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert path.stat().st_mode & 0o077 == 0
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.connect(str(path))
+            connection.sendall(b'{"id": 1, "op": "ping"}\n')
+            assert json.loads(connection.makefile("rb").readline())["result"] == {"pong": True}
+        assert [daemon.wait(timeout=30) for daemon in daemons] == [0, 0, 0]
+        assert not path.exists()
+    finally:
+        for daemon in daemons:
+            daemon.kill()
+        path.with_suffix(".lock").unlink(missing_ok=True)
+
+
+def test_hook_end_to_end(worker_env, session_id):
+    event = {
+        "hook_event_name": "PostToolUse",
+        "session_id": session_id,
+        "tool_name": "Bash",
+        "tool_input": {"command": "cat app.log"},
+        "tool_response": log_output(),
+    }
+    bridge = [sys.executable, str(ROOT / "plugin" / "bridge")]
+    hook = subprocess.run([*bridge, "hook", "codex"], input=json.dumps(event), env=worker_env, capture_output=True, text=True)
+    reason = json.loads(hook.stdout)["reason"]
+    assert "401 unauthorized" in reason and "read_artifact" in reason
+    ref = reason.rsplit('"', 2)[1].replace("START-END", "74-74")
+    found = subprocess.run([*bridge, "expand-json"], input=json.dumps({"ref": ref}), env=worker_env, capture_output=True, text=True)
+    assert "401 unauthorized for user ada" in json.loads(found.stdout)["content"][0]["text"]
+    subprocess.run(["pkill", "-f", worker_env["ORACLE_VECTOR_AGENT_HOME"]], check=False)

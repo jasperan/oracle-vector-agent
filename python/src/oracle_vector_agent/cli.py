@@ -1,0 +1,256 @@
+"""Command-line interface for Oracle Vector Agent."""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import oracledb
+
+from .compaction import DEFAULT_TARGET_TOKENS
+from .oracle import OracleConfig
+from .plugin import VectorAgent
+from .scorer import DEFAULT_ALPHA, DEFAULT_TEMPERATURE
+from .setup import cmd_doctor, cmd_setup, cmd_up
+from .shaping.types import ShapeInput
+from .worker import run_daemon, run_worker
+
+
+def _config(args: argparse.Namespace) -> OracleConfig:
+    return OracleConfig.from_dsn(args.dsn) if args.dsn else OracleConfig.from_env()
+
+
+def open_agent(args: argparse.Namespace) -> VectorAgent:
+    """Build the facade a command needs; heavy integrations stay opt-in."""
+    return VectorAgent(
+        _config(args),
+        session_id=args.session,
+        reranker_model=args.reranker_model,
+        alpha=args.alpha,
+        temperature=args.temperature,
+        max_rerank_items=args.max_rerank_items,
+        enable_vector=args.vector,
+        enable_memory=args.memory,
+    )
+
+
+def _read_text(path: str) -> str:
+    return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8", errors="replace")
+
+
+def _print_json(value: Any) -> None:
+    print(json.dumps(value, indent=2, default=str))
+
+
+def cmd_spot(args: argparse.Namespace) -> int:
+    lines = _read_text(args.path).split("\n")
+    agent = open_agent(args)
+    try:
+        scores = agent.rank_items(lines, query=args.query)
+    finally:
+        agent.close()
+    order = range(len(lines))
+    if args.top:
+        order = sorted(order, key=lambda i: scores[i], reverse=True)[: args.top]
+    if args.json:
+        _print_json([{"line": i + 1, "score": round(scores[i], 6), "text": lines[i]} for i in order])
+    else:
+        for i in order:
+            print(f"{scores[i]:.4f} {i + 1:>6} {lines[i]}")
+    return 0
+
+
+def cmd_shape(args: argparse.Namespace) -> int:
+    agent = open_agent(args)
+    try:
+        outcome = agent.shape(
+            ShapeInput(tool=args.tool, text=_read_text(args.input), command=args.tool_command, path=args.path),
+            intent=args.query,
+        )
+    finally:
+        agent.close()
+    if args.json:
+        _print_json(dataclasses.asdict(outcome))
+    else:
+        print(outcome.text)
+    return 0
+
+
+def cmd_expand(args: argparse.Namespace) -> int:
+    agent = open_agent(args)
+    try:
+        print(agent.read_artifact(args.ref)["text"])
+    finally:
+        agent.close()
+    return 0
+
+
+def cmd_compact(args: argparse.Namespace) -> int:
+    messages = [json.loads(line) for line in _read_text(args.session_file).split("\n") if line.strip()]
+    agent = open_agent(args)
+    try:
+        compacted, plan = agent.compact(messages, query=args.query, target_tokens=args.target)
+    finally:
+        agent.close()
+    if args.json:
+        _print_json({"plan": plan.summary(), "messages": compacted})
+    else:
+        print(" ".join(f"{key}={value}" for key, value in plan.summary().items()))
+    return 0
+
+
+def cmd_recall(args: argparse.Namespace) -> int:
+    args.memory = True
+    agent = open_agent(args)
+    try:
+        results = agent.recall(args.query, max_results=args.limit)
+    finally:
+        agent.close()
+    if args.json:
+        _print_json(results)
+    else:
+        for result in results:
+            print(f"- {result['content'][:300]}")
+    return 0
+
+
+def cmd_stats(args: argparse.Namespace) -> int:
+    agent = open_agent(args)
+    try:
+        _print_json(agent.store.stats(None if args.all else args.session))
+    finally:
+        agent.close()
+    return 0
+
+
+def cmd_prune(args: argparse.Namespace) -> int:
+    agent = open_agent(args)
+    try:
+        _print_json(agent.store.prune(args.days))
+    finally:
+        agent.close()
+    return 0
+
+
+def cmd_bench(args: argparse.Namespace) -> int:
+    from .benchmark import run_benchmark
+
+    conn = _config(args).connect()
+    try:
+        report = run_benchmark(conn, reranker_model=args.reranker_model, tune=args.tune)
+    finally:
+        conn.close()
+    if args.json:
+        _print_json(report)
+        return 0
+    print(f"alpha={report['alpha']} temperature={report['temperature']} objective={report['objective']:.4f}")
+    for case in report["cases"]:
+        print("  " + " ".join(f"{k}={round(v, 3) if isinstance(v, float) else v}" for k, v in case.items()))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="oracle-vector-agent",
+        description="Shape large tool results and compact context for coding agents on Oracle AI Database",
+    )
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    database = argparse.ArgumentParser(add_help=False)
+    database.add_argument("--dsn", help="user/password@host:port/service; defaults to the saved config")
+    database.add_argument("--reranker-model", help="Oracle mining model to rank with")
+    agent = argparse.ArgumentParser(add_help=False, parents=[database])
+    agent.add_argument("--session", default="cli", help="session id for artifacts and telemetry")
+    agent.add_argument("--alpha", type=float, default=DEFAULT_ALPHA, help="reranker weight, 0 to 1")
+    agent.add_argument("--temperature", type=float, default=DEFAULT_TEMPERATURE, help="reranker sigmoid scale")
+    agent.add_argument("--max-rerank-items", type=int, default=0, help="lines to rerank per call, 0 for all")
+    agent.add_argument("--vector", action="store_true", help="use OracleVS recall for long lists")
+    agent.add_argument("--memory", action="store_true", help="record context in Oracle Agent Memory")
+
+    up = sub.add_parser("up", help="prepare the configured database, or start a local one")
+    up.add_argument("--wait-timeout", type=int, default=900)
+    up.add_argument("--reranker-model")
+    up.add_argument("--embedder-model")
+    up.set_defaults(func=cmd_up)
+
+    setup = sub.add_parser("setup", help="configure an existing Oracle database")
+    setup.add_argument("--dsn", help="user/password@host:port/service")
+    setup.add_argument("--user")
+    setup.add_argument("--host-dsn", help="host:port/service; password from ORACLE_VECTOR_AGENT_PASSWORD")
+    setup.add_argument("--reranker-model")
+    setup.add_argument("--embedder-model")
+    setup.add_argument("--load-models", action="store_true", help="load missing ONNX models with onnx2oracle")
+    setup.set_defaults(func=cmd_setup)
+
+    sub.add_parser("doctor", help="check config, schema, and ONNX models").set_defaults(func=cmd_doctor)
+
+    spot = sub.add_parser("spot", parents=[agent], help="rank the lines of a file or stdin")
+    spot.add_argument("path", nargs="?", default="-")
+    spot.add_argument("--query", required=True)
+    spot.add_argument("--top", type=int, default=0)
+    spot.add_argument("--json", action="store_true")
+    spot.set_defaults(func=cmd_spot)
+
+    shape = sub.add_parser("shape", parents=[agent], help="shape a tool result")
+    shape.add_argument("--tool", required=True, help="bash, read, grep, ...")
+    shape.add_argument("--command", dest="tool_command", help="the shell command that produced the text")
+    shape.add_argument("--path", help="the file that was read")
+    shape.add_argument("--input", default="-")
+    shape.add_argument("--query", help="what you are looking for")
+    shape.add_argument("--json", action="store_true")
+    shape.set_defaults(func=cmd_shape)
+
+    expand = sub.add_parser("expand", parents=[agent], help="print stored lines of a local:// reference")
+    expand.add_argument("ref", help="for example local://000101.log:9-80")
+    expand.set_defaults(func=cmd_expand)
+
+    compact = sub.add_parser("compact", parents=[agent], help="compact a JSONL conversation")
+    compact.add_argument("--session-file", required=True)
+    compact.add_argument("--query")
+    compact.add_argument("--target", type=int, default=DEFAULT_TARGET_TOKENS)
+    compact.add_argument("--json", action="store_true")
+    compact.set_defaults(func=cmd_compact)
+
+    recall = sub.add_parser("recall", parents=[agent], help="search Oracle Agent Memory")
+    recall.add_argument("query")
+    recall.add_argument("--limit", type=int, default=8)
+    recall.add_argument("--json", action="store_true")
+    recall.set_defaults(func=cmd_recall)
+
+    stats = sub.add_parser("stats", parents=[agent], help="show token savings")
+    stats.add_argument("--all", action="store_true", help="summarize every session")
+    stats.set_defaults(func=cmd_stats)
+
+    prune = sub.add_parser("prune", parents=[agent], help="delete stored output older than --days")
+    prune.add_argument("--days", type=float, required=True)
+    prune.set_defaults(func=cmd_prune)
+
+    worker = sub.add_parser("worker", parents=[agent], help="serve a harness adapter over stdio")
+    worker.set_defaults(func=run_worker, max_rerank_items=60)
+
+    daemon = sub.add_parser("daemon", parents=[agent], help="serve hook processes over a Unix socket")
+    daemon.add_argument("--socket", required=True)
+    daemon.add_argument("--idle", type=float, default=1800, help="seconds without requests before exit")
+    daemon.set_defaults(func=run_daemon, max_rerank_items=60)
+
+    bench = sub.add_parser("bench", parents=[database], help="run the shaping benchmark")
+    bench.add_argument("--tune", action="store_true", help="also search alpha and temperature")
+    bench.add_argument("--json", action="store_true")
+    bench.set_defaults(func=cmd_bench)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return int(args.func(args))
+    except (RuntimeError, ValueError, OSError, oracledb.Error) as exc:
+        print(f"oracle-vector-agent: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

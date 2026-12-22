@@ -1,0 +1,292 @@
+// Persistent bridge from a harness plugin to the Python worker.
+// Node 22 type stripping and Bun both load this file without a build step.
+
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
+import { delimiter, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** One tool result, described in the engine's terms. */
+export interface ToolResult {
+  tool: string;
+  text: string;
+  command?: string;
+  path?: string;
+  tool_call_id?: string;
+  /** Source line number of the first line of `text`. */
+  first_line?: number;
+  /** The model asked for a line range itself. */
+  ranged?: boolean;
+}
+
+export interface ShapeContext {
+  sessionId?: string;
+  messages?: unknown[];
+  intent?: string;
+}
+
+export interface ShapeOutcome {
+  text: string;
+  steps: string[];
+  in_tokens: number;
+  out_tokens: number;
+  artifact_ref: string | null;
+}
+
+export interface Artifact {
+  ref: string;
+  text: string;
+  start: number;
+  end: number;
+  total_lines: number;
+  truncated: boolean;
+}
+
+export interface SessionStats {
+  events: number;
+  saved_tokens: number;
+}
+
+interface Pending {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+}
+
+const REQUEST_TIMEOUT_MS = 20_000;
+// After a failed start, give a stopped database a rest before trying again.
+const RETRY_AFTER_MS = 30_000;
+const LOCAL_REF = "local://";
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function stringField(record: unknown, key: string): string | undefined {
+  const value = isRecord(record) ? record[key] : undefined;
+  return typeof value === "string" ? value : undefined;
+}
+
+export function numberField(record: unknown, key: string): number | undefined {
+  const value = isRecord(record) ? record[key] : undefined;
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+export function isArtifactRef(path: string | undefined): path is string {
+  return path !== undefined && path.startsWith(LOCAL_REF);
+}
+
+/** Join the text of content blocks; a plain string is returned as it is. */
+export function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((part) => isRecord(part) && part.type === "text" && typeof part.text === "string")
+    .map((part) => part.text as string)
+    .join("\n");
+}
+
+/** Mirrors the engine's own minimum, to skip a pointless round trip. */
+export function worthShaping(text: string): boolean {
+  if (text.length >= 4000) return true;
+  return text.length >= 800 && text.split("\n", 20).length === 20;
+}
+
+/** Ignore anything on stdout that is not a frame, such as a uv notice. */
+function parseFrame(line: string): Record<string, unknown> | undefined {
+  try {
+    const message: unknown = JSON.parse(line);
+    return isRecord(message) ? message : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function packageRoot(): string {
+  // <root>/plugin/shared/worker.ts, possibly reached through a symlink.
+  return resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "..", "..");
+}
+
+function workerCommand(root: string): string[] {
+  const windows = process.platform === "win32";
+  const venv = resolve(root, "python", ".venv", windows ? "Scripts/python.exe" : "bin/python");
+  const python = process.env.ORACLE_VECTOR_AGENT_PYTHON || (existsSync(venv) ? venv : undefined);
+  if (python) return [python, "-m", "oracle_vector_agent"];
+  const launcher = resolve(root, "plugin", "bin", "oracle-vector-agent");
+  if (!windows) return ["sh", launcher];
+  return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", `${launcher}.ps1`];
+}
+
+function workerOptions(maxRerankItems?: number): string[] {
+  const options: string[] = [];
+  // Given first: argparse lets a later flag from the environment win.
+  if (maxRerankItems) options.push("--max-rerank-items", String(maxRerankItems));
+  for (const [name, flag] of [
+    ["RERANKER_MODEL", "--reranker-model"],
+    ["ALPHA", "--alpha"],
+    ["TEMPERATURE", "--temperature"],
+    ["MAX_RERANK_ITEMS", "--max-rerank-items"],
+  ]) {
+    const value = process.env[`ORACLE_VECTOR_AGENT_${name}`];
+    if (value) options.push(flag, value);
+  }
+  if (process.env.ORACLE_VECTOR_AGENT_FULL_STACK === "1") options.push("--vector", "--memory");
+  return options;
+}
+
+/** One Python worker with one database connection, restarted when it dies. */
+export class VectorAgentWorker {
+  readonly sessionId: string;
+  readonly #debug = process.env.ORACLE_VECTOR_AGENT_DEBUG === "1";
+  readonly #timeoutMs: number;
+  readonly #options: string[];
+  #child: ChildProcessWithoutNullStreams | undefined;
+  #ready: Promise<ChildProcessWithoutNullStreams> | undefined;
+  #pending = new Map<number, Pending>();
+  #nextId = 1;
+  #closed = false;
+  #failedAt = -Infinity;
+  #failure: Error | undefined;
+
+  constructor(options: { sessionId: string; timeoutMs?: number; maxRerankItems?: number }) {
+    this.sessionId = options.sessionId;
+    this.#timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    this.#options = workerOptions(options.maxRerankItems);
+  }
+
+  /** Start in the background, so the first tool result does not wait for it. */
+  warm(): void {
+    this.#start().catch(() => undefined);
+  }
+
+  #log(message: string): void {
+    if (this.#debug) console.error(`[oracle-vector-agent] ${message}`);
+  }
+
+  #start(): Promise<ChildProcessWithoutNullStreams> {
+    if (this.#closed) return Promise.reject(new Error("worker is closed"));
+    if (this.#ready) return this.#ready;
+    if (this.#failure && Date.now() - this.#failedAt < RETRY_AFTER_MS) return Promise.reject(this.#failure);
+    this.#ready = this.#spawn().catch((error: Error) => {
+      this.#failure = error;
+      this.#failedAt = Date.now();
+      this.#ready = undefined;
+      this.#log(error.message);
+      throw error;
+    });
+    return this.#ready;
+  }
+
+  #spawn(): Promise<ChildProcessWithoutNullStreams> {
+    const root = packageRoot();
+    const [command, ...prefix] = workerCommand(root);
+    const source = resolve(root, "python", "src");
+    const child = spawn(command, [...prefix, "worker", "--session", this.sessionId, ...this.#options], {
+      cwd: root,
+      env: {
+        ...process.env,
+        PYTHONPATH: process.env.PYTHONPATH ? `${source}${delimiter}${process.env.PYTHONPATH}` : source,
+      },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.#child = child;
+    // A worker that dies mid-write raises EPIPE here. Unhandled, that would
+    // take the harness down; the exit handler reports the failure.
+    child.stdin.on("error", () => undefined);
+
+    return new Promise((ready, failed) => {
+      let stderr = "";
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr = (stderr + chunk).slice(-2000);
+        this.#log(chunk.trimEnd());
+      });
+      let buffered = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        const lines = (buffered + chunk).split("\n");
+        buffered = lines.pop() ?? "";
+        for (const line of lines) {
+          const message = parseFrame(line);
+          if (!message) continue;
+          if (message.event === "ready") ready(child);
+          else if (message.event === "error") failed(new Error(String(message.error)));
+          else this.#settle(message);
+        }
+      });
+      const ended = (error: Error) => {
+        failed(error);
+        if (this.#child !== child) return;
+        this.#child = undefined;
+        this.#ready = undefined;
+        for (const pending of this.#pending.values()) pending.reject(error);
+        this.#pending.clear();
+      };
+      child.on("error", ended);
+      child.on("exit", (code, signal) => ended(new Error(`worker exited (${code ?? signal}): ${stderr.trim()}`)));
+    });
+  }
+
+  #settle(message: Record<string, unknown>): void {
+    const pending = this.#pending.get(Number(message.id));
+    if (!pending) return;
+    if (message.ok === true) pending.resolve(message.result);
+    else pending.reject(new Error(String(message.error)));
+  }
+
+  /** Send one request. The timeout covers worker startup as well. */
+  async #request<T>(op: string, payload: Record<string, unknown>): Promise<T> {
+    const id = this.#nextId++;
+    const deadline = (Date.now() + this.#timeoutMs) / 1000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${op} timed out after ${this.#timeoutMs} ms`)), this.#timeoutMs);
+    });
+    const answered = this.#start().then((child) => {
+      return new Promise<unknown>((resolveRequest, reject) => {
+        this.#pending.set(id, { resolve: resolveRequest, reject });
+        child.stdin.write(`${JSON.stringify({ id, op, deadline, session_id: this.sessionId, ...payload })}\n`);
+      });
+    });
+    try {
+      return (await Promise.race([answered, expired])) as T;
+    } finally {
+      clearTimeout(timer);
+      this.#pending.delete(id);
+    }
+  }
+
+  /**
+   * Shape a tool result. `undefined` means: keep the original, because it is
+   * small, already dense, or Oracle is unavailable.
+   */
+  async shape(input: ToolResult, context: ShapeContext = {}): Promise<ShapeOutcome | undefined> {
+    if (!worthShaping(input.text)) return undefined;
+    try {
+      const outcome = await this.#request<ShapeOutcome>("shape", {
+        input,
+        messages: context.messages,
+        intent: context.intent,
+        ...(context.sessionId ? { session_id: context.sessionId } : {}),
+      });
+      return outcome.steps.length > 0 ? outcome : undefined;
+    } catch (error) {
+      this.#log(`kept the original output: ${String(error)}`);
+      return undefined;
+    }
+  }
+
+  readArtifact(ref: string, offset?: number, limit?: number): Promise<Artifact> {
+    return this.#request<Artifact>("read_artifact", { ref, offset, limit });
+  }
+
+  stats(): Promise<SessionStats> {
+    return this.#request<SessionStats>("stats", {});
+  }
+
+  /** End the worker. It exits when its stdin closes; a wedged one is killed. */
+  close(): void {
+    this.#closed = true;
+    const child = this.#child;
+    if (!child) return;
+    child.stdin.end();
+    setTimeout(() => child.kill(), 2000).unref();
+  }
+}

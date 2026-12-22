@@ -1,0 +1,14 @@
+{
+  "name": "oracle-vector-agent",
+  "version": "0.3.0",
+  "description": "Shapes long tool results with an in-database ranker in Oracle AI Database and keeps every original recallable.",
+  "mcpServers": {
+    "oracle-vector-agent": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec \"${ORACLE_VECTOR_AGENT_HOME:-$HOME/.oracle-vector-agent}/bin/oracle-vector-agent\" mcp"
+      ]
+    }
+  }
+}

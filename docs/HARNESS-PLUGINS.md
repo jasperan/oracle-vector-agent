@@ -1,0 +1,91 @@
+# Coding agent integrations
+
+One engine, eight coding agents. Each adapter hands a finished tool result to the engine and gives the shaped text back to the model. How well that works depends on what each agent allows.
+
+| Agent | Tested with | Where it hooks in | Tools shaped | Failed commands | Reads omitted lines with |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | 2.1.346 | mod, `tool.call` | Bash, Read, Grep | shaped | `read_artifact` tool |
+| Codex CLI | 0.177.4 | `PostToolUse` hook | shell, MCP tools | shaped | `read_artifact` over MCP |
+| Gemini CLI | 0.74.1 | `AfterTool` hook | shell, reads, search, MCP tools | shaped | `read_artifact` over MCP |
+| Qwen Code | 0.31.0 | `PostToolUse` hook | shell, reads, search, MCP tools | not shaped | `read_artifact` over MCP |
+| Cline CLI | 3.0.77 | plugin, `afterTool` | commands, reads, search | shaped | `read_artifact` tool |
+| pi | 1.10.0 | extension, `tool_result` | bash, read, grep, find, ls | shaped | its own `read` |
+| OpenCode | 2.0.18 | plugin, `execute.after` | shell, read, grep, glob | shaped | its own `read` |
+| Crush, other MCP clients | 0.94.1 | MCP proxy | tools of proxied MCP servers | shaped | `read_artifact` over MCP |
+
+## Install
+
+Set up the database first ([`prompt.md`](../prompt.md)), then:
+
+```bash
+scripts/install.sh            # every agent found on PATH
+scripts/install.sh claude     # or name them
+```
+
+The script uses each agent's own plugin command and is safe to run again. Start a new session afterwards. To remove the integration, use the agent's plugin command, such as `claude plugin uninstall oracle-vector-agent@oracle-vector-agent`.
+
+### MCP proxy
+
+Put the proxy in front of a stdio MCP server to shape what it returns. It relays every other message unchanged and adds the `read_artifact` tool.
+
+```json
+{
+  "mcp": {
+    "docs": {
+      "type": "stdio",
+      "command": "/home/you/.oracle-vector-agent/bin/oracle-vector-agent",
+      "args": ["mcp", "--", "npx", "-y", "some-mcp-server"]
+    }
+  }
+}
+```
+
+Without `-- <command>`, `oracle-vector-agent mcp` serves `read_artifact` alone.
+
+## What to know about each agent
+
+- **Claude Code** needs 2.1.287 or later for mods. A shaped failing command keeps its `Exit code N` line but loses the error flag, because Claude Code only accepts a normal result as a replacement. Claude Code numbers every line of a read, so a shaped read starts with a note saying which numbers are the file's.
+- **Codex CLI** runs plugin hooks only after you trust them in `/hooks`. Its hook event has no exit status, so a shaped failure shows the output but not the code. It has no output rewrite either: the replacement arrives as hook feedback, and the terminal shows `PostToolUse Blocked`.
+- **Gemini CLI** has no output rewrite. The replacement arrives as a denied result, prefixed with `Tool result blocked:`, and the text says that nothing was blocked. Its `<untrusted_context>` markers are kept around the output.
+- **Qwen Code** needs 0.30.5 or later. A command with a non-zero exit fires `PostToolUseFailure`, which cannot replace output, so failing test runs reach the model in full. The model finds `read_artifact` through Qwen's `tool_search`.
+- **Cline** gives a hook three seconds. The adapter ranks at most 24 lines per result to stay inside that, and a result that arrives while the worker is still starting is left as it is. Cline copies the plugin when it installs, so run `scripts/install.sh cline` again after an update.
+- **Crush** has a `PreToolUse` hook but nothing that runs after a tool. Rewriting its shell commands to pipe through the engine would change what its permission rules see, so built-in tools are left alone and only MCP servers are proxied.
+- **Windows:** pi, OpenCode, and Cline run natively. The others use a Unix socket; run them in WSL.
+
+## How the adapters run
+
+- **pi, OpenCode, Cline** start one Python worker per process and talk to it over stdin and stdout ([`plugin/shared/worker.ts`](../plugin/shared/worker.ts)).
+- **Claude Code, Codex, Gemini CLI, Qwen Code, and the MCP server** start a new process per event. Those processes need only the Python standard library ([`plugin/bridge/`](../plugin/bridge)) and share one daemon over a Unix socket in a directory only you can read. The first prompt starts it; it exits after 30 idle minutes.
+
+Every adapter fails open. If the database is down, the worker crashes, or a request times out, the model gets the original result. The engine never drops a line before the original is stored.
+
+## Configuration
+
+`~/.oracle-vector-agent/config.json` is written by `up` and `setup`. Environment variables override it:
+
+| Variable | Purpose |
+| --- | --- |
+| `ORACLE_VECTOR_AGENT_DSN` | `user/password@host:port/service` |
+| `ORACLE_VECTOR_AGENT_USER`, `_PASSWORD`, `_HOST_DSN` | the same, in parts |
+| `ORACLE_VECTOR_AGENT_RERANKER_MODEL` | another cross-encoder loaded in the schema |
+| `ORACLE_VECTOR_AGENT_MAX_RERANK_ITEMS` | lines ranked per result (default 60; Cline 24) |
+| `ORACLE_VECTOR_AGENT_ALPHA`, `_TEMPERATURE` | ranker weight and calibration |
+| `ORACLE_VECTOR_AGENT_FULL_STACK=1` | also use `OracleVS` recall and Oracle Agent Memory |
+| `ORACLE_VECTOR_AGENT_HOME`, `_CONFIG` | other locations for the home directory and config file |
+| `ORACLE_VECTOR_AGENT_DEBUG=1` | print why a result was left alone |
+
+Generic `ORACLE_USER`, `ORACLE_PASSWORD`, and `ORACLE_DSN` are ignored on purpose: a coding agent inherits your project's environment, and those often point at the project's own database.
+
+## Verification
+
+Each integration was driven end to end with the agent's real binary. Claude Code ran against its own model; the others ran against a local mock model that asked for `cat app.log`, a failing test script, and a recall, and recorded what the agent sent back. In every case the text in the next model request was the shaped one, with the exceptions listed above.
+
+The automated tests cover the same paths without the agents installed:
+
+```bash
+cd python && uv sync --extra dev
+ORACLE_VECTOR_AGENT_TEST_ORACLE_DSN='user/password@host:port/service' .venv/bin/python -m pytest -q
+cd .. && ORACLE_VECTOR_AGENT_DSN='user/password@host:port/service' npm test
+```
+
+Without a DSN, the tests that need Oracle are skipped.

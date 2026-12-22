@@ -1,0 +1,340 @@
+"""Tool-result shaping.
+
+Pipeline:
+1. pass small results and small or narrowed file reads through verbatim;
+2. classify the output family;
+3. compute deterministic priorities and ask the ranker about the best lines;
+4. select evidence under a char budget that grows with the input;
+5. store the original, then render kept lines with omitted-range markers.
+
+Nothing is dropped unless the original was stored first.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+from collections.abc import Mapping, Set
+from typing import Any
+
+from ..tokens import count_tokens
+from .classification import (
+    DIFF,
+    LOG,
+    OUTPUT_EXTENSIONS,
+    READ_DOCS,
+    READ_SOURCE,
+    SEARCH,
+    STRUCTURED,
+    TABLE_EXTENSIONS,
+    TEST_REPORT,
+    classify_output,
+    is_json,
+    read_extension,
+)
+from .reads import outline_docs, outline_source, strip_line_numbers
+from .selection import SelectionPolicy, render_selected, select_evidence
+from .signals import failure_strength, structural_prior
+from .structured import compact_json, compact_table
+from .types import CallContext, Scorer, ShapeInput, ShapeOutcome, Sink
+
+# Results below both limits cost more to shape than they save. A long result on
+# few lines (minified JSON, one-line logs) is still worth shaping.
+MIN_CHARS = 800
+MIN_LINES = 20
+MIN_CHARS_FEW_LINES = 4000
+# A small file read is the agent's primary evidence, and edits need exact text.
+READ_PASSTHROUGH_CHARS = 6000
+READ_PASSTHROUGH_LINES = 160
+# A read the model narrowed itself is already the evidence it asked for.
+RANGED_PASSTHROUGH_CHARS = 20_000
+TEXT_PASSTHROUGH_CHARS = 2400
+MIN_REDUCTION = 0.08
+RANKER_CANDIDATES = 60
+
+# (floor, ceiling, share of the input) in rendered characters.
+_BUDGETS = {
+    LOG: (1000, 3000, 0.05),
+    SEARCH: (1250, 5000, 0.25),
+    DIFF: (1300, 8000, 0.35),
+    READ_SOURCE: (1500, 6000, 0.12),
+    READ_DOCS: (1350, 5000, 0.12),
+    "text": (1250, 6000, 0.20),
+}
+TEST_BUDGET = 1100
+TEST_BUDGET_PER_FAILURE = 450
+TEST_BUDGET_MAX = 9000
+
+_ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+_PASS_STATUS_RE = re.compile(
+    r"^\s*(?:ok\s+\S|PASS\b|--- PASS|=== (?:RUN|PAUSE|CONT)\b|[✓✔√]\s)|"
+    r"\bPASSED\b(?:\s+\[\s*\d+%\])?\s*$|^\S+::\S+ PASSED\b|\.\.\.\s*ok$|^[.s]+(?:\s*\[\s*\d+%\])?$"
+)
+_TEST_FAILURE_RE = re.compile(
+    r"\bFAILED\b|^\s*FAIL\b|--- FAIL|^not ok\b|^E\s|^>\s|Traceback|\b\w*(?:Error|Exception)\b|"
+    r"panicked at|^\s*[×✗✕✘●]\s|^\s*(?:Expected|Received|left|right|want|got)\b\s*[:=]"
+)
+_TEST_SUMMARY_RE = re.compile(
+    r"\b\d+\s+(?:passed|failed|passing|failing|skipped|errors?)\b|^test result:|^\s*Tests?:\s+\d|"
+    r"^Ran \d+ tests?|Tests run: \d|\b\d+ examples?, \d+ failures?",
+    re.IGNORECASE,
+)
+_FAILED_COUNT_RE = re.compile(r"(\d+)\s+(?:failed|failing|failures?)\b|\bfailures?[=:]\s*(\d+)", re.IGNORECASE)
+# Harnesses report how a command ended in its first or last lines.
+_EXIT_STATUS_RE = re.compile(r"\bexit(?:ed)?(?: with)?(?: (?:code|status))?[: ]+-?\d+\b|\btimed out\b", re.IGNORECASE)
+_SEARCH_HEADER_RE = re.compile(r"^(?:Binary file|Found |Files matching|\S+/\S+$)")
+
+
+def display_lines(text: str) -> list[str]:
+    """Split into lines as a terminal shows them; line count is unchanged."""
+    lines = text.split("\n")
+    if "\r" not in text and "\x1b" not in text:
+        return lines
+    return [_ANSI_RE.sub("", line.rstrip("\r").rsplit("\r", 1)[-1]) for line in lines]
+
+
+def _budget(kind: str, size: int) -> int:
+    floor, ceiling, share = _BUDGETS[kind]
+    return max(floor, min(ceiling, int(size * share)))
+
+
+def _unchanged(input_: ShapeInput) -> ShapeOutcome:
+    tokens = count_tokens(input_.text)
+    return ShapeOutcome(text=input_.text, in_tokens=tokens, out_tokens=tokens)
+
+
+def _passes_through(input_: ShapeInput, line_count: int) -> bool:
+    size = len(input_.text)
+    if size < MIN_CHARS or (line_count < MIN_LINES and size < MIN_CHARS_FEW_LINES):
+        return True
+    extension = read_extension(input_)
+    if extension is None:
+        return False
+    if input_.ranged and size <= RANGED_PASSTHROUGH_CHARS:
+        return True
+    if extension in OUTPUT_EXTENSIONS:
+        return False
+    return size <= READ_PASSTHROUGH_CHARS and line_count <= READ_PASSTHROUGH_LINES
+
+
+def _rank(
+    lines: list[str], ctx: CallContext, scorer: Scorer | None, noise: Set[int] = frozenset()
+) -> list[float]:
+    """Blend structural priorities with ranker scores for the best candidates.
+
+    Lines the ranker did not see keep only their structural share, so an
+    unscored line can never outrank one the ranker looked at and rejected.
+    ``noise`` lines are not worth the ranker's time.
+    """
+    base = structural_prior(lines, ctx.query)
+    if scorer is None or not ctx.query:
+        return base
+    offered = (i for i in range(len(lines)) if i not in noise and lines[i].strip())
+    candidates = sorted(offered, key=lambda i: (-base[i], i))
+    candidates = candidates[:RANKER_CANDIDATES]
+    scores = scorer.score([lines[i] for i in candidates], ctx) if candidates else None
+    if scores is None or len(scores) != len(candidates):
+        return base
+    out = [0.25 * value for value in base]
+    for index, score in zip(candidates, scores):
+        if math.isfinite(score):
+            out[index] += 0.75 * max(0.0, min(1.0, score))
+    return out
+
+
+def _finish(
+    input_: ShapeInput,
+    body: str,
+    step: str,
+    sink: Sink | None,
+    stats: dict[str, int],
+    *,
+    original: str | None = None,
+    note: str = "",
+) -> ShapeOutcome:
+    """Store the original and attach its reference, or return it unchanged."""
+    source = input_.text if original is None else original
+    line_count = source.count("\n") + 1
+    footer_room = 80 + len(note)
+    if len(body) + footer_room >= len(input_.text) * (1.0 - MIN_REDUCTION):
+        return _unchanged(input_)
+    ref = None
+    if sink is not None:
+        base = sink.save(source, f"{input_.tool}:{input_.command or input_.path or ''}")
+        ref = f"{base}:1-{line_count}"
+        body = f"{body}\nFull output: {ref}{note}"
+    return ShapeOutcome(
+        text=body,
+        steps=[step],
+        stats={**stats, "chars_in": len(input_.text), "chars_out": len(body)},
+        in_tokens=count_tokens(input_.text),
+        out_tokens=count_tokens(body),
+        artifact_ref=ref,
+    )
+
+
+def _finish_selection(
+    input_: ShapeInput,
+    lines: list[str],
+    selected: list[int],
+    step: str,
+    sink: Sink | None,
+    *,
+    first_line: int = 1,
+    line_numbers: bool = False,
+) -> ShapeOutcome:
+    note = ""
+    if first_line != 1:
+        note = f" (line N above is line N{1 - first_line:+d} of it)"
+    return _finish(
+        input_,
+        render_selected(lines, selected, first_line=first_line, line_numbers=line_numbers),
+        step,
+        sink,
+        {"lines_in": len(lines), "lines_out": len(selected)},
+        note=note,
+    )
+
+
+def _exit_status(lines: list[str], priorities: list[float]) -> set[int]:
+    count = len(lines)
+    found = {i for i in (0, 1, *range(max(2, count - 6), count)) if i < count and _EXIT_STATUS_RE.search(lines[i])}
+    for index in found:
+        priorities[index] = 1.0
+    return found
+
+
+def _select_tests(lines: list[str], priorities: list[float], passing: set[int]) -> list[int]:
+    blocked = set(passing)
+    mandatory: set[int] = set()
+    exit_status = _exit_status(lines, priorities)
+    failures = 0
+    for index, line in enumerate(lines):
+        if index in passing:
+            continue
+        if _TEST_SUMMARY_RE.search(line):
+            mandatory.add(index)
+            priorities[index] = 1.0
+            for match in _FAILED_COUNT_RE.finditer(line):
+                failures = max(failures, int(match.group(1) or match.group(2)))
+        elif _TEST_FAILURE_RE.search(line) or failure_strength(line) >= 0.7:
+            mandatory.add(index)
+            named = line.startswith(("FAILED ", "FAIL ", "not ok ")) or "--- FAIL" in line
+            priorities[index] = 0.97 if named else max(priorities[index], 0.85)
+    if not mandatory:
+        # `go test` prints only "ok <package>" lines when everything passes.
+        blocked.clear()
+    failures = max(failures, sum(1 for line in lines if line.startswith("FAILED ") or "--- FAIL" in line))
+    return select_evidence(
+        lines,
+        priorities,
+        SelectionPolicy(
+            budget_chars=min(TEST_BUDGET_MAX, TEST_BUDGET + TEST_BUDGET_PER_FAILURE * failures),
+            neighbor_radius=2,
+            mandatory=mandatory | exit_status,
+            blocked=blocked,
+        ),
+    )
+
+
+def _strongest_failures(lines: list[str], priorities: list[float], limit: int) -> set[int]:
+    failing = [i for i, line in enumerate(lines) if failure_strength(line) >= 0.7]
+    for index in failing:
+        priorities[index] = max(priorities[index], 0.9)
+    return set(sorted(failing, key=lambda i: (-priorities[i], i))[:limit])
+
+
+def _select_window(kind: str, lines: list[str], priorities: list[float], size: int) -> list[int]:
+    policy = SelectionPolicy(budget_chars=_budget(kind if kind in _BUDGETS else "text", size))
+    if kind == SEARCH:
+        policy.mandatory = {i for i, line in enumerate(lines) if _SEARCH_HEADER_RE.match(line)}
+        for index in policy.mandatory:
+            priorities[index] = max(priorities[index], 0.7)
+        policy.head_lines = 5
+    elif kind == DIFF:
+        for index, line in enumerate(lines):
+            if line.startswith(("diff --git", "+++ ", "@@")):
+                policy.mandatory.add(index)
+                priorities[index] = max(priorities[index], 0.7)
+            elif line.startswith(("+", "-")):
+                priorities[index] = max(priorities[index], 0.4)
+    elif kind == LOG:
+        policy.mandatory = _strongest_failures(lines, priorities, 8)
+        policy.neighbor_radius = 2
+        policy.tail_lines = 2
+    else:
+        # Unclassified output: its start says what ran, its end how it went.
+        policy.mandatory = _strongest_failures(lines, priorities, 8)
+        policy.head_lines = 5
+        policy.tail_lines = 10
+    policy.mandatory |= _exit_status(lines, priorities)
+    return select_evidence(lines, priorities, policy)
+
+
+def shape_tool_result(
+    value: ShapeInput | Mapping[str, Any],
+    context: CallContext | None = None,
+    scorer: Scorer | None = None,
+    sink: Sink | None = None,
+) -> ShapeOutcome:
+    """Shape one tool result for the active task.
+
+    An outcome without steps carries the original text unchanged. Raises only
+    what ``sink.save`` raises; callers then keep the original result.
+    """
+    input_ = ShapeInput.parse(value)
+    ctx = context or CallContext()
+    lines = display_lines(input_.text)
+    if _passes_through(input_, len(lines)):
+        return _unchanged(input_)
+    first_line = input_.first_line
+    if read_extension(input_) is not None:
+        stripped = strip_line_numbers(lines)
+        if stripped is not None:
+            lines, first_line = stripped
+
+    kind = classify_output(input_, lines)
+    if kind == STRUCTURED:
+        text = "\n".join(lines)
+        delimiter = TABLE_EXTENSIONS.get(read_extension(input_) or "")
+        if is_json(text):
+            compact = compact_json(text, ctx.query)
+            # Give minified JSON addressable lines, so ranges can be recalled.
+            original = None if len(lines) > 1 else _indent_json(text)
+        else:
+            compact = compact_table(text, delimiter, ctx.query) if delimiter else None
+            original = None
+        if compact is not None:
+            return _finish(input_, compact, "structured", sink, {"lines_in": len(lines)}, original=original)
+
+    size = len(input_.text)
+    if kind == TEST_REPORT:
+        passing = {i for i, line in enumerate(lines) if _PASS_STATUS_RE.search(line)}
+        priorities = _rank(lines, ctx, scorer, passing)
+        return _finish_selection(input_, lines, _select_tests(lines, priorities, passing), "tests", sink)
+    priorities = _rank(lines, ctx, scorer)
+    if kind in (READ_SOURCE, READ_DOCS):
+        budget = _budget(kind, size)
+        if kind == READ_SOURCE:
+            selected, step = outline_source(lines, ctx.query, budget), "outline"
+        else:
+            selected, step = outline_docs(lines, ctx.query, priorities, budget), "docs"
+        if selected:
+            return _finish_selection(
+                input_, lines, selected, step, sink, first_line=first_line, line_numbers=True
+            )
+    elif kind not in (SEARCH, DIFF, LOG) and size < TEXT_PASSTHROUGH_CHARS:
+        return _unchanged(input_)
+    return _finish_selection(
+        input_,
+        lines,
+        _select_window(kind, lines, priorities, size),
+        "window",
+        sink,
+        first_line=first_line,
+        line_numbers=input_.tool == "read",
+    )
+
+
+def _indent_json(text: str) -> str:
+    return json.dumps(json.loads(text), indent=1, ensure_ascii=False)
