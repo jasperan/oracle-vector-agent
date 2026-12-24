@@ -206,7 +206,9 @@ The choice can be wrong. That is why every cut is marked with its line numbers, 
 
 Some output is left alone: results under 800 characters or 20 lines, files under 6,000 characters and 160 lines (except logs), and line ranges the model asked for itself. If the database is down or slow, the model gets the original result.
 
-Long LangGraph conversations can be compacted with the same ranker: recent steps stay whole, older ones become one line each or are dropped, and a tool call always keeps its result. See the [Python package](python/README.md).
+For long LangGraph conversations, Oracle Vector Agent’s [pre-model hook](python/README.md#langgraph) uses the same ranker to shorten what the model sees. It keeps recent steps intact, can condense or omit older steps, and keeps each tool call with its result. The graph retains the full history.
+
+Persistence is separate: `VectorAgentGraph` uses [`langgraph-oracledb`](https://github.com/oracle/langchain-oracle/tree/main/libs/langgraph-oracledb) to save checkpoints and compaction plans in Oracle.
 
 ## Measured results
 
