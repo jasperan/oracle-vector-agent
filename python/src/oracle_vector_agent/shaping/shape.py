@@ -312,19 +312,22 @@ def shape_tool_result(
         passing = {i for i, line in enumerate(lines) if _PASS_STATUS_RE.search(line)}
         priorities = _rank(lines, ctx, scorer, passing)
         return _finish_selection(input_, lines, _select_tests(lines, priorities, passing), "tests", sink)
-    priorities = _rank(lines, ctx, scorer)
-    if kind in (READ_SOURCE, READ_DOCS):
-        budget = _budget(kind, size)
-        if kind == READ_SOURCE:
-            selected, step = outline_source(lines, ctx.query, budget), "outline"
-        else:
-            selected, step = outline_docs(lines, ctx.query, priorities, budget), "docs"
+    # Rank only once the scores are needed: it is a database round trip.
+    if kind == READ_SOURCE:
+        selected = outline_source(lines, ctx.query, _budget(kind, size))
         if selected:
             return _finish_selection(
-                input_, lines, selected, step, sink, first_line=first_line, line_numbers=True
+                input_, lines, selected, "outline", sink, first_line=first_line, line_numbers=True
             )
-    elif kind not in (SEARCH, DIFF, LOG) and size < TEXT_PASSTHROUGH_CHARS:
+    elif kind not in (READ_DOCS, SEARCH, DIFF, LOG) and size < TEXT_PASSTHROUGH_CHARS:
         return _unchanged(input_)
+    priorities = _rank(lines, ctx, scorer)
+    if kind == READ_DOCS:
+        selected = outline_docs(lines, ctx.query, priorities, _budget(kind, size))
+        if selected:
+            return _finish_selection(
+                input_, lines, selected, "docs", sink, first_line=first_line, line_numbers=True
+            )
     return _finish_selection(
         input_,
         lines,
