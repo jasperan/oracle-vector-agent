@@ -103,97 +103,15 @@ Each one was tested end to end with its real binary. [Details and limits](docs/H
 
 ## How it works
 
-```mermaid
-flowchart LR
-  tool[Tool finishes] --> adapter[Agent hook]
-  adapter --> engine[Engine]
-  engine -- original --> db[(Oracle AI Database)]
-  engine -- candidate lines + task --> db
-  db -- relevance scores --> engine
-  engine -- short result --> model[Model]
-  model -. reads omitted lines .-> db
-```
+![One tool call. The tool prints 160 log lines. Oracle AI Database stores all of them. A line reaches the model if a rule protects it, if it answers the request, or if it sits beside a kept line. Here 12 lines reach the model and 148 are cut.](docs/diagrams/one-tool-call.png)
 
-1. **The tool runs as usual.** Commands are never changed.
-2. **The engine recognizes the output:** test report, JSON or table, source file, document, search result, diff, log, or plain text. Each has its own rules. Test reports drop passing lines and keep every failure that fits; JSON becomes one row per line; source files become a map of declarations plus the function you asked about.
-3. **A cross-encoder ranks lines against your request.** Source files, JSON, and tables are cut by rules alone. It is an ONNX model inside the database, called with SQL `PREDICTION`. It reads the request and each line together, so nothing is embedded, and it looks only at this result, never at earlier runs. No text goes to an outside service.
-4. **The original is stored before anything is dropped.** The result ends with a `local://` reference, and the model can read any range of it.
+Every line starts out cut and has to earn its place. The same line can stay for one question and go for another:
 
-### One tool call, start to finish
+![The same 160-line log under three questions. The backup line stays only when you ask about the backup, the checkout line only when you ask about the checkout, and the email line only when you ask about the email. The error line and the last two lines always stay.](docs/diagrams/same-log-three-questions.png)
 
-Captured from pi. The request was "Run `cat app.log`. Why was ada signed out?", and the file is [`app.log`](plugin/tests/fixtures/app.log) from the tests. `...` marks text cut for this page; `…` lines are real output.
+Three quarters of the score come from a cross-encoder, an ONNX model that runs inside the database, and one quarter from simple text matching: words shared with the request, and words like `error`. Nothing is embedded, earlier runs are not consulted, and no text goes to an outside service.
 
-```text
- 1. THE TOOL RETURNS                                   160 lines, 6,797 chars
- ┌──────────────────────────────────────────────────────────────────────────┐
- │ 2026-12-21 INFO request 0 served in 0 ms                                 │
- │ 2026-12-21 INFO request 1 served in 1 ms                                 │
- │ ...                                                                      │
- │ 2026-12-21 ERROR token refresh failed: 401 unauthorized for user ada     │
- │ ...                                                                      │
- │ 2026-12-21 INFO request 159 served in 5 ms                               │
- └──────────────────────────────────────────────────────────────────────────┘
-                                      │  the hook catches it before the model
-                                      ▼
- 2. THE HOOK SENDS THE ENGINE
- ┌──────────────────────────────────────────────────────────────────────────┐
- │ {"op": "shape",                                                          │
- │  "intent": "Run `cat app.log`. Why was ada signed out?",                 │
- │  "input": {"tool": "bash", "command": "cat app.log",                     │
- │            "text": "2026-12-21 INFO request 0 served in 0 ms\n..."}, ... │
- └──────────────────────────────────────────────────────────────────────────┘
-                                      │  recognized as a log; rules pick the
-                                      ▼  60 most promising lines
- 3. THE CROSS-ENCODER SCORES EACH LINE AGAINST THE REQUEST, IN ORACLE
- ┌──────────────────────────────────────────────────────────────────────────┐
- │ 0.0725  2026-12-21 ERROR token refresh failed: 401 unauthorized for ...  │
- │ 0.0324  2026-12-21 INFO request 28 served in 0 ms                        │
- │ 0.0324  2026-12-21 INFO request 13 served in 6 ms                        │
- │ ...     57 more                                                          │
- └──────────────────────────────────────────────────────────────────────────┘
-                                      │  the original is stored in Oracle,
-                                      ▼  then the other lines are cut
- 4. THE MODEL SEES                                                  409 chars
- ┌──────────────────────────────────────────────────────────────────────────┐
- │ … [lines 1-88 omitted]                                                   │
- │ 2026-12-21 INFO request 88 served in 4 ms                                │
- │ 2026-12-21 INFO request 89 served in 5 ms                                │
- │ 2026-12-21 ERROR token refresh failed: 401 unauthorized for user ada     │
- │ 2026-12-21 INFO request 91 served in 0 ms                                │
- │ 2026-12-21 INFO request 92 served in 1 ms                                │
- │ … [lines 94-158 omitted]                                                 │
- │ 2026-12-21 INFO request 158 served in 4 ms                               │
- │ 2026-12-21 INFO request 159 served in 5 ms                               │
- │                                                                          │
- │ Full output: local://000148.log:1-161                                    │
- └──────────────────────────────────────────────────────────────────────────┘
-```
-
-About 1,700 tokens became 103 (estimates). The error line stayed because a rule protects failures. Its score alone was too low, as the next section explains.
-
-To see more, the model reads a range such as `local://000148.log:80-100`, and the hook answers from Oracle.
-
-### Why a line is cut
-
-Nothing marks a line as unhelpful. Every line starts out cut, and has to earn its place in one of three ways:
-
-1. **A rule protects it.** In a log: the strongest failures, the last two lines, and the exit status.
-2. **It scores at least 0.24 for your request.** A quarter of the score is simple text matching: words shared with the request, and words like `error` or `failed`. The other three quarters come from the cross-encoder, which judges whether the line answers the request. Only the 60 lines that match best on text get that second look; the rest keep their quarter.
-3. **It sits next to a line that was kept,** so the model sees some context: two lines each way in logs and test reports, one in most other output.
-
-Protected lines go in first, then the highest scores, until a size limit is reached. Whatever is left is cut.
-
-So the same line can be kept for one question and cut for another. Here is the log from above with three ordinary lines added, and three different requests:
-
-| Line | "Did the nightly backup finish?" | "Who switched on the new checkout?" | "When did ada change her email address?" |
-| --- | --- | --- | --- |
-| `nightly backup finished, 14 GB written to…` | **0.82, kept** | 0.05, cut | 0.05, cut |
-| `feature flag new-checkout switched on by grace` | 0.05, cut | **0.84, kept** | 0.05, cut |
-| `user ada changed her email address to…` | 0.08, cut | 0.08, cut | **0.85, kept** |
-| `ERROR token refresh failed: 401 unauthorized…` | **0.13, kept by rule** | **0.13, kept by rule** | **0.31, kept** |
-| `request 0 served in 0 ms` | 0.08, cut | 0.08, cut | 0.10, cut |
-
-Other output has its own idea of what earns a place:
+The pictures show a log. Other output has its own idea of what earns a place:
 
 | Output | What stays |
 | --- | --- |
