@@ -11,7 +11,9 @@ class ShapeInput:
     """One tool result offered to the shaping engine.
 
     ``first_line`` is the source line number of the first text line, and
-    ``ranged`` marks a read the model already narrowed itself.
+    ``ranged`` marks a read the model already narrowed itself. ``shown_chars``
+    is what the harness would have shown the model when it cuts output itself;
+    savings are counted from there instead of from ``text``.
     """
 
     tool: str
@@ -21,6 +23,7 @@ class ShapeInput:
     tool_call_id: str | None = None
     first_line: int = 1
     ranged: bool = False
+    shown_chars: int | None = None
 
     @classmethod
     def parse(cls, value: ShapeInput | Mapping[str, Any]) -> ShapeInput:
@@ -34,6 +37,7 @@ class ShapeInput:
             tool_call_id=value.get("tool_call_id"),
             first_line=int(value.get("first_line") or 1),
             ranged=bool(value.get("ranged")),
+            shown_chars=value.get("shown_chars"),
         )
 
 

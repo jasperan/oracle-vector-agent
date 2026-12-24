@@ -9,7 +9,7 @@ import { existsSync, readFileSync, writeFileSync, chmodSync, mkdtempSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { VectorAgentWorker, worthShaping } from "../shared/worker.ts";
+import { VectorAgentWorker, inputPrice, savingsStatus, savingsText, worthShaping } from "../shared/worker.ts";
 
 const oracle = { skip: !process.env.ORACLE_VECTOR_AGENT_DSN };
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
@@ -42,6 +42,26 @@ test("small results skip the worker", () => {
   assert.equal(worthShaping("x".repeat(3999)), false);
   assert.equal(worthShaping("x".repeat(4000)), true);
   assert.equal(worthShaping("a line of forty characters is right here\n".repeat(20)), true);
+});
+
+test("savings are cumulative, and a new session starts with the total", () => {
+  const total = { sessions: 21, saved_tokens: 1234567, reduction: 0.805, saved_usd: 3.7 };
+  const session = { sessions: 1, saved_tokens: 18337, reduction: 0.78, saved_usd: 0.0551 };
+  const none = { sessions: 0, saved_tokens: 0, reduction: 0, saved_usd: 0 };
+  assert.equal(
+    savingsStatus({ session, total }),
+    "◆ Oracle Vector Agent: 18,337 tokens saved, 1,234,567 in total (about $3.70)",
+  );
+  assert.equal(savingsStatus({ session: none, total }), "◆ Oracle Vector Agent: 1,234,567 tokens saved in total (about $3.70)");
+  assert.equal(savingsStatus({ session: none, total: none }), undefined);
+  assert.match(savingsText({ session, total }), /This session: 18,337 .* 78% .*\$0\.0551\nAll time: .* in 21 sessions$/);
+});
+
+test("only a real model price is used", () => {
+  assert.equal(inputPrice({ cost: { input: 0.14 } }), 0.14);
+  assert.equal(inputPrice({ cost: { input: 0 } }), 0);
+  assert.equal(inputPrice({ cost: { input: -1000000 } }), undefined);
+  assert.equal(inputPrice(undefined), undefined);
 });
 
 test("a worker that never becomes ready times out", async () => {
@@ -195,6 +215,7 @@ async function ompSession(prompt) {
   const ctx = {
     hasUI: false,
     agent: { kind: "main" },
+    model: { cost: { input: 0.14 } },
     sessionManager: {
       getSessionId: () => "omp-test",
       getBranch: () => [user(prompt, "user"), user("Background job finished: button colors", "agent")],
@@ -229,6 +250,39 @@ test("omp: shapes shell output and keeps the exit code", oracle, async () => {
   assert.ok(shaped.length < log.length * 0.2);
   assert.equal(omp.saved(0), log.trimEnd());
   omp.close();
+});
+
+test("omp: reports savings net of what the model reads back", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ova-requests-"));
+  const seen = join(folder, "requests.jsonl");
+  const script = `
+    console.log('{"event":"ready"}');
+    require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+      require("node:fs").appendFileSync(${JSON.stringify(seen)}, line + "\\n");
+      const result = { text: "short\\nFull output: local://1.log:1-9", steps: ["window"], artifact_ref: "local://1.log:1-9" };
+      console.log(JSON.stringify({ id: JSON.parse(line).id, ok: true, result }));
+    });`;
+  await withWorkerScript(script, async () => {
+    const omp = await ompSession("Why was ada signed out?");
+    const log = fixture("app.log");
+    const spill = await omp.save(log);
+    const details = { meta: { truncation: { artifactId: spill } } };
+    const recall = (id) =>
+      omp.result("read", { path: `local://${id}.log` }, "1|abc", { details: { readTarget: { path: `local://${id}.log` } } });
+    await recall(spill); // Not shaped yet, so not a recall.
+    assert.ok(await omp.result("bash", { command: "serve" }, log.slice(0, 3000), { details }));
+    await recall(spill);
+    await recall("77"); // Another tool's spill file.
+    await omp.result("bash", { command: "cat app.log" }, log);
+    const requests = readFileSync(seen, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(requests.map((request) => request.op), ["shape", "record_recall", "shape"]);
+    const [cut, recalled, whole] = requests;
+    assert.deepEqual([cut.input.shown_chars, cut.input_price], [3000, 0.14]);
+    assert.deepEqual([recalled.chars, recalled.session_id, recalled.input_price], [5, "omp-test", 0.14]);
+    assert.equal(whole.input.shown_chars, undefined);
+    omp.close();
+  });
+  rmSync(folder, { recursive: true, force: true });
 });
 
 test("omp: ranks the whole output when omp cut its middle", oracle, async () => {

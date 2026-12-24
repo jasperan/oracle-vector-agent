@@ -27,9 +27,11 @@ agent.read_artifact("local://000101.log:9-80")["text"]
 agent.rank_items(lines, query="fix the failing token refresh test")
 compacted, plan = agent.compact(conversation, target_tokens=64_000)
 agent.recall("why does token refresh fail")
-agent.stats()
+agent.stats()                         # this session; agent.store.stats() for all of them
 agent.close()
 ```
+
+Two optional arguments make the savings exact: `shape(..., input_price=3.0)` records your model's price in USD per million input tokens, and `read_artifact(..., for_model=True)` subtracts what the model reads back.
 
 `shape` raises when the original cannot be stored. Keep the original result in that case, or let `ShapedTool` do it:
 

@@ -17,12 +17,15 @@ export interface ToolResult {
   first_line?: number;
   /** The model asked for a line range itself. */
   ranged?: boolean;
+  /** What the harness would have shown the model, when it cut `text` itself. */
+  shown_chars?: number;
 }
 
 export interface ShapeContext {
   sessionId?: string;
   messages?: unknown[];
   intent?: string;
+  inputPrice?: number;
 }
 
 export interface ShapeOutcome {
@@ -42,9 +45,17 @@ export interface Artifact {
   truncated: boolean;
 }
 
-export interface SessionStats {
-  events: number;
+export interface Savings {
+  sessions: number;
   saved_tokens: number;
+  /** Share of the original tokens, 0 to 1. */
+  reduction: number;
+  saved_usd: number;
+}
+
+export interface SavingsReport {
+  session: Savings;
+  total: Savings;
 }
 
 interface Pending {
@@ -83,6 +94,35 @@ export function contentText(content: unknown): string {
     .filter((part) => isRecord(part) && part.type === "text" && typeof part.text === "string")
     .map((part) => part.text as string)
     .join("\n");
+}
+
+/** USD per million input tokens. Routers list a negative price for "varies". */
+export function inputPrice(model: unknown): number | undefined {
+  const price = numberField(isRecord(model) ? model.cost : undefined, "input");
+  return price !== undefined && price >= 0 ? price : undefined;
+}
+
+const tokens = (count: number) => count.toLocaleString("en-US");
+const dollars = (value: number) => `$${value.toFixed(Math.abs(value) >= 1 ? 2 : 4)}`;
+
+/** One line for a status bar; undefined while there is nothing to show. */
+export function savingsStatus({ session, total }: SavingsReport): string | undefined {
+  if (!total.saved_tokens) return undefined;
+  const all = tokens(total.saved_tokens);
+  const text = session.saved_tokens
+    ? `${tokens(session.saved_tokens)} tokens saved, ${all} in total`
+    : `${all} tokens saved in total`;
+  return `◆ Oracle Vector Agent: ${text} (about ${dollars(total.saved_usd)})`;
+}
+
+export function savingsText({ session, total }: SavingsReport): string {
+  const line = (label: string, savings: Savings) =>
+    `${label}: ${tokens(savings.saved_tokens)} tokens saved, ${Math.round(savings.reduction * 100)}% of long tool output, about ${dollars(savings.saved_usd)}`;
+  return [
+    "◆ Oracle Vector Agent",
+    line("This session", session),
+    `${line("All time", total)} in ${tokens(total.sessions)} sessions`,
+  ].join("\n");
 }
 
 /** Mirrors the engine's own minimum, to skip a pointless round trip. */
@@ -264,6 +304,7 @@ export class VectorAgentWorker {
         input,
         messages: context.messages,
         intent: context.intent,
+        input_price: context.inputPrice,
         ...(context.sessionId ? { session_id: context.sessionId } : {}),
       });
       return outcome.steps.length > 0 ? outcome : undefined;
@@ -273,12 +314,20 @@ export class VectorAgentWorker {
     }
   }
 
-  readArtifact(ref: string, offset?: number, limit?: number): Promise<Artifact> {
-    return this.#request<Artifact>("read_artifact", { ref, offset, limit });
+  /** Return stored lines for the model; they count against the savings. */
+  readArtifact(ref: string, offset?: number, limit?: number, price?: number): Promise<Artifact> {
+    return this.#request<Artifact>("read_artifact", { ref, offset, limit, input_price: price });
   }
 
-  stats(sessionId = this.sessionId): Promise<SessionStats> {
-    return this.#request<SessionStats>("stats", { session_id: sessionId });
+  /** Count a recall that the harness served from its own copy. */
+  recordRecall(ref: string, chars: number, sessionId: string, price?: number): void {
+    this.#request("record_recall", { ref, chars, session_id: sessionId, input_price: price }).catch((error) =>
+      this.#log(`could not record a recall: ${String(error)}`),
+    );
+  }
+
+  savings(sessionId = this.sessionId): Promise<SavingsReport> {
+    return this.#request<SavingsReport>("savings", { session_id: sessionId });
   }
 
   /** End the worker. It exits when its stdin closes; a wedged one is killed. */

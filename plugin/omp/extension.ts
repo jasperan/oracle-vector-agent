@@ -13,7 +13,10 @@ import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@oh-my-pi/
 import {
   VectorAgentWorker,
   contentText,
+  inputPrice,
   isRecord,
+  savingsStatus,
+  savingsText,
   stringField,
   type ShapeContext,
   type ToolResult,
@@ -38,10 +41,38 @@ interface Output {
 // Subagents load the extension again in the same process. They share one
 // worker, so that a fan-out does not open a database connection per agent.
 let worker: VectorAgentWorker | undefined;
+// `<session>/<spill>` of every result that was shaped.
+const shapedSpills = new Set<string>();
 
 function sharedWorker(): VectorAgentWorker {
   worker ??= new VectorAgentWorker({ sessionId: "omp" });
   return worker;
+}
+
+/** Runs beside the session: a tool result never waits for the status bar. */
+async function showSavings(ctx: ExtensionContext): Promise<void> {
+  if (!ctx.hasUI) return;
+  try {
+    const report = await sharedWorker().savings(ctx.sessionManager.getSessionId());
+    ctx.ui.setStatus(STATUS_KEY, savingsStatus(report));
+  } catch {
+    // Oracle is unavailable, or the session has ended.
+  }
+}
+
+/** omp serves its own spill files, so tell the engine what the model read back. */
+function countRecall(event: ToolResultEvent, ctx: ExtensionContext): void {
+  const source =
+    event.toolName === "bash"
+      ? stringField(event.input, "command")
+      : event.toolName === "read" && isRecord(event.details)
+        ? stringField(event.details.readTarget, "path")
+        : undefined;
+  const spill = source?.match(/local:\/\/(\d+)\.log/);
+  const sessionId = ctx.sessionManager.getSessionId();
+  if (!spill || !shapedSpills.has(`${sessionId}/${spill[1]}`)) return;
+  sharedWorker().recordRecall(spill[0], contentText(event.content).length, sessionId, inputPrice(ctx.model));
+  void showSavings(ctx);
 }
 
 function splitNotices(lines: string[]): { body: string[]; notices: string[] } {
@@ -105,18 +136,22 @@ function prompts(ctx: ExtensionContext): ShapeContext {
 
 export default function oracleVectorAgent(pi: ExtensionAPI): void {
   pi.on("session_start", (_event, ctx) => {
-    if (ctx.agent.kind === "main") sharedWorker().warm();
+    if (ctx.agent.kind !== "main") return;
+    sharedWorker().warm();
+    void showSavings(ctx);
   });
 
   pi.on("session_shutdown", (_event, ctx) => {
     if (ctx.agent.kind !== "main") return;
     worker?.close();
     worker = undefined;
+    shapedSpills.clear();
   });
 
   pi.on("tool_result", async (event, ctx) => {
     // Code in an eval cell parses the results of its own tool calls.
     if (event.parentToolCallId) return undefined;
+    countRecall(event, ctx);
     const output =
       event.toolName === "bash" ? await shellOutput(event, ctx) : event.toolName === "read" ? fileRead(event) : undefined;
     if (!output) return undefined;
@@ -127,9 +162,11 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
       command: output.tool === "bash" ? stringField(event.input, "command") : undefined,
       path: isRecord(event.details) ? stringField(event.details.readTarget, "path") : undefined,
       tool_call_id: event.toolCallId,
+      // omp already cut what is in a spill file; claim only what is cut now.
+      shown_chars: output.spill ? contentText(event.content).length : undefined,
     };
     const sessionId = ctx.sessionManager.getSessionId();
-    const outcome = await sharedWorker().shape(input, { ...prompts(ctx), sessionId });
+    const outcome = await sharedWorker().shape(input, { ...prompts(ctx), sessionId, inputPrice: inputPrice(ctx.model) });
     const footer = outcome?.artifact_ref ? outcome.text.lastIndexOf(`\nFull output: ${outcome.artifact_ref}`) : -1;
     if (!outcome || footer < 0) return undefined;
     const spill = output.spill ?? (await ctx.sessionManager.saveArtifact(output.body));
@@ -142,18 +179,16 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
     ].join("\n");
     if (text.length >= contentText(event.content).length) return undefined;
 
-    if (ctx.hasUI) {
-      ctx.ui.setStatus(STATUS_KEY, `◆ Oracle Vector Agent: ${outcome.in_tokens} → ${outcome.out_tokens} tokens`);
-    }
+    shapedSpills.add(`${sessionId}/${spill}`);
+    void showSavings(ctx);
     return { content: [{ type: "text", text }, ...event.content.filter((part) => part.type !== "text")] };
   });
 
   pi.registerCommand("oracle-vector-agent", {
-    description: "Show the tokens Oracle Vector Agent saved in this session",
+    description: "Show the tokens and cost Oracle Vector Agent saved, in this session and in total",
     handler: async (_args, ctx) => {
       try {
-        const stats = await sharedWorker().stats(ctx.sessionManager.getSessionId());
-        ctx.ui.notify(`◆ Oracle Vector Agent: ${stats.saved_tokens} tokens saved in ${stats.events} tool results`, "info");
+        ctx.ui.notify(savingsText(await sharedWorker().savings(ctx.sessionManager.getSessionId())), "info");
       } catch (error) {
         ctx.ui.notify(`Oracle Vector Agent is unavailable: ${String(error)}`, "warning");
       }

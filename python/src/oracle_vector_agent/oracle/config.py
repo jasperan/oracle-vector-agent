@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -13,6 +14,9 @@ import oracledb
 
 ENV_PREFIX = "ORACLE_VECTOR_AGENT_"
 CONNECT_TIMEOUT_SECONDS = 10
+# USD per million input tokens, for agents that do not report their model's
+# price. A round number to scale from, not the price of any model.
+DEFAULT_INPUT_PRICE = 1.0
 
 
 def home_dir() -> Path:
@@ -21,6 +25,19 @@ def home_dir() -> Path:
 
 def config_path() -> Path:
     return Path(os.environ.get(f"{ENV_PREFIX}CONFIG") or home_dir() / "config.json")
+
+
+def parse_price(value: str) -> float:
+    """Parse USD per million tokens."""
+    price = float(value)
+    if not (math.isfinite(price) and price >= 0):
+        raise ValueError(f"not a price: {value}")
+    return price
+
+
+def input_price() -> float:
+    value = os.environ.get(f"{ENV_PREFIX}INPUT_PRICE")
+    return parse_price(value) if value else DEFAULT_INPUT_PRICE
 
 
 @dataclass(frozen=True)

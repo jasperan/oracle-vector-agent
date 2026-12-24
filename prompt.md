@@ -95,7 +95,7 @@ When both pass, show the user this with the values filled in:
 │                                                          │
 │  Start a new session to use it.                          │
 │  Savings: ~/.oracle-vector-agent/bin/oracle-vector-agent │
-│           stats --all                                    │
+│           stats                                          │
 └──────────────────────────────────────────────────────────┘
 ```
 

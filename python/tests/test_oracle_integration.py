@@ -65,6 +65,37 @@ def test_artifacts_and_stats(oracle_conn, session_id):
     assert (stats["events"], stats["saved_tokens"], stats["artifacts"]) == (1, 60, 1)
 
 
+def test_savings_are_net_of_recalls_and_priced_per_model(oracle_conn, session_id):
+    store = OracleArtifactStore(oracle_conn)
+    store.record_event(session_id, "1", "bash", "pytest", 3_000_000, 1_000_000, ["tests"], {"input_price": 5})
+    store.record_event(session_id, "2", "grep", "TODO", 1_000_000, 500_000, ["window"], {})
+    store.record_event(session_id, None, "read_artifact", "local://1.log", 0, 250_000, [], {"input_price": 5})
+    stats = store.stats(session_id, price=2.0)
+    assert [row["tool"] for row in stats["tools"]] == ["bash", "grep"]
+    assert (stats["events"], stats["in_tokens"], stats["out_tokens"]) == (2, 4_000_000, 1_750_000)
+    assert (stats["recalls"], stats["recalled_tokens"], stats["saved_tokens"]) == (1, 250_000, 2_250_000)
+    assert stats["saved_usd"] == pytest.approx(2 * 5 + 0.5 * 2 - 0.25 * 5)
+    assert stats["unpriced_tokens"] == 500_000
+
+
+def test_totals_leave_out_commands_run_by_hand(oracle_conn, session_id, monkeypatch):
+    # A session name of its own stands in for the shared one.
+    monkeypatch.setattr("oracle_vector_agent.oracle.store.CLI_SESSION", session_id)
+    store = OracleArtifactStore(oracle_conn)
+    before = store.stats()["in_tokens"]
+    store.record_event(session_id, "1", "bash", "cat a.log", 9_000_000_000, 1, ["window"], {})
+    assert store.stats()["in_tokens"] - before < 9_000_000_000
+    assert store.stats(session_id)["in_tokens"] == 9_000_000_000
+
+
+def test_savings_count_from_what_the_harness_would_have_shown(agent):
+    agent.shape({"tool": "bash", "command": "cat app.log", "text": log_output(), "shown_chars": 1200})
+    stats = agent.stats()
+    assert stats["in_tokens"] == 300 and 0 < stats["saved_tokens"] < 300
+    agent.shape({"tool": "bash", "command": "cat app.log", "text": log_output(), "shown_chars": 40})
+    assert agent.stats()["saved_tokens"] == stats["saved_tokens"]
+
+
 def test_oversized_and_multibyte_labels_fit_their_columns(oracle_conn, session_id):
     store = OracleArtifactStore(oracle_conn)
     artifact_id = store.save_artifact(session_id, "c" * 300, "é" * 200, "日本語" * 50_000)
@@ -78,9 +109,17 @@ def test_prune_deletes_only_old_rows(oracle_conn, session_id):
     oracle_conn.cursor().execute(
         "UPDATE vector_agent_artifacts SET created_at = SYSTIMESTAMP - INTERVAL '90' DAY WHERE id = :id", id=old
     )
+    store.record_event(session_id, "old", "bash", "deploy --token hunter2", 100, 40, ["window"], {})
+    oracle_conn.cursor().execute(
+        "UPDATE vector_agent_events SET created_at = SYSTIMESTAMP - INTERVAL '90' DAY WHERE session_id = :s", s=session_id
+    )
     oracle_conn.commit()
     assert store.prune(60)["artifacts"] >= 1
     assert store.get_artifact(old) is None and store.get_artifact(new) is not None
+    cursor = oracle_conn.cursor()
+    cursor.execute("SELECT source FROM vector_agent_events WHERE session_id = :s", s=session_id)
+    assert cursor.fetchall() == [(None,)]
+    assert store.stats(session_id)["saved_tokens"] == 60
 
 
 def test_artifact_ranges(agent, session_id):
@@ -217,6 +256,8 @@ def test_worker_protocol(worker_env, session_id):
         {"id": 2, "op": "nope"},
         {"id": 3, "op": "stats", "session_id": session_id},
         {"id": 4, "op": "ping", "deadline": 1.0},
+        {"id": 5, "op": "record_recall", "session_id": session_id, "ref": "local://1.log", "chars": 40},
+        {"id": 6, "op": "savings", "session_id": session_id},
     ]
     result = subprocess.run(
         [sys.executable, "-m", "oracle_vector_agent", "worker"],
@@ -224,11 +265,14 @@ def test_worker_protocol(worker_env, session_id):
         env=worker_env, capture_output=True, text=True, timeout=60,
     )
     assert result.returncode == 0 and result.stdout.isascii()
-    ready, shaped, unknown, stats, expired = map(json.loads, result.stdout.splitlines())
+    ready, shaped, unknown, stats, expired, _recall, later = map(json.loads, result.stdout.splitlines())
     assert ready["event"] == "ready"
     assert "\u2028" in shaped["result"]["text"] and shaped["result"]["steps"] == ["window"]
     assert unknown["ok"] is False and "nope" in unknown["error"]
-    assert stats["result"]["events"] == 1
+    session = stats["result"]
+    assert session["events"] == 1
+    assert later["result"]["session"]["saved_tokens"] == session["saved_tokens"] - 10
+    assert later["result"]["total"]["events"] >= 1
     assert "deadline" in expired["error"]
 
 
@@ -286,4 +330,10 @@ def test_hook_end_to_end(worker_env, session_id):
     ref = reason.rsplit('"', 2)[1].replace("START-END", "74-74")
     found = subprocess.run([*bridge, "expand-json"], input=json.dumps({"ref": ref}), env=worker_env, capture_output=True, text=True)
     assert "401 unauthorized for user ada" in json.loads(found.stdout)["content"][0]["text"]
+    report = subprocess.run(
+        [sys.executable, "-m", "oracle_vector_agent", "stats", "--json", "--session", session_id],
+        env=worker_env, capture_output=True, text=True,
+    )
+    stats = json.loads(report.stdout)
+    assert (stats["events"], stats["recalls"]) == (1, 1) and stats["recalled_tokens"] > 0
     subprocess.run(["pkill", "-f", worker_env["ORACLE_VECTOR_AGENT_HOME"]], check=False)

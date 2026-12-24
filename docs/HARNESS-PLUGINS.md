@@ -74,6 +74,7 @@ Every adapter fails open. If the database is down, the worker crashes, or a requ
 | `ORACLE_VECTOR_AGENT_ALPHA`, `_TEMPERATURE` | ranker weight and calibration |
 | `ORACLE_VECTOR_AGENT_FULL_STACK=1` | also use `OracleVS` recall and Oracle Agent Memory |
 | `ORACLE_VECTOR_AGENT_HOME`, `_CONFIG` | other locations for the home directory and config file |
+| `ORACLE_VECTOR_AGENT_INPUT_PRICE` | USD per million input tokens for `stats`, where the agent does not report its model's price (default 1.00) |
 | `ORACLE_VECTOR_AGENT_DEBUG=1` | print why a result was left alone |
 
 Generic `ORACLE_USER`, `ORACLE_PASSWORD`, and `ORACLE_DSN` are ignored on purpose: a coding agent inherits your project's environment, and those often point at the project's own database.

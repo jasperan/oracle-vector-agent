@@ -9,10 +9,12 @@ from typing import Any
 from .compaction import DEFAULT_TARGET_TOKENS, RECENT_STEPS, CompactionPlan, apply_plan, plan_compaction
 from .conversation import call_context
 from .oracle import OracleArtifactStore, OracleConfig, OracleOnnxReranker, OracleSink, ensure_schema
+from .oracle.store import RECALL_TOOL
 from .scorer import DEFAULT_ALPHA, DEFAULT_TEMPERATURE, BlendedScorer
 from .shaping.shape import shape_tool_result
 from .shaping.types import CallContext, ShapeInput, ShapeOutcome
 from .text import parse_artifact_ref
+from .tokens import count_tokens, tokens_for
 
 logger = logging.getLogger(__name__)
 
@@ -92,10 +94,13 @@ class VectorAgent:
         messages: Sequence[Any] | None = None,
         intent: str | None = None,
         session_id: str | None = None,
+        input_price: float | None = None,
     ) -> ShapeOutcome:
         """Shape one tool result and store the original in Oracle.
 
-        Raises when the original cannot be stored; keep the raw result then.
+        ``input_price`` is the model's price in USD per million input tokens,
+        used by ``stats``. Raises when the original cannot be stored; keep the
+        raw result then.
         """
         input_ = ShapeInput.parse(value)
         sid = session_id or self.session_id
@@ -103,10 +108,13 @@ class VectorAgent:
         source = input_.command or input_.path or input_.tool
         context = call_context(messages or [], source, intent)
         outcome = shape_tool_result(input_, context, self.scorer, OracleSink(self.store, sid, call_id))
+        before, after = outcome.in_tokens, outcome.out_tokens
+        if input_.shown_chars is not None:
+            before = min(before, tokens_for(input_.shown_chars))
+            after = min(after, before)
+        stats = outcome.stats if input_price is None else {**outcome.stats, "input_price": input_price}
         try:
-            self.store.record_event(
-                sid, call_id, input_.tool, source, outcome.in_tokens, outcome.out_tokens, outcome.steps, outcome.stats
-            )
+            self.store.record_event(sid, call_id, input_.tool, source, before, after, outcome.steps, stats)
             if self.memory is not None and self._remembered.get(sid) != context:
                 self.memory.remember_call_context(sid, context)
                 self._remembered[sid] = context
@@ -130,10 +138,29 @@ class VectorAgent:
             return scores
         return self.scorer.score(items, CallContext(intent=query))
 
-    def read_artifact(self, ref: str, *, offset: int | None = None, limit: int | None = None) -> dict[str, Any]:
+    def record_recall(
+        self, ref: str, tokens: int, *, session_id: str | None = None, input_price: float | None = None
+    ) -> None:
+        """Count omitted text that the model read after all against the savings."""
+        stats = {} if input_price is None else {"input_price": input_price}
+        try:
+            self.store.record_event(session_id or self.session_id, None, RECALL_TOOL, ref, 0, tokens, [], stats)
+        except Exception:
+            logger.warning("could not record a recall", exc_info=True)
+
+    def read_artifact(
+        self,
+        ref: str,
+        *,
+        offset: int | None = None,
+        limit: int | None = None,
+        for_model: bool = False,
+        input_price: float | None = None,
+    ) -> dict[str, Any]:
         """Return stored lines for ``local://<id>.log[:start-end]``.
 
         ``offset`` and ``limit`` page inside the range the reference names.
+        ``for_model`` counts the returned text against the savings.
         """
         artifact_id, start, end = parse_artifact_ref(ref)
         artifact = self.store.get_artifact(artifact_id)
@@ -154,9 +181,12 @@ class VectorAgent:
             selected.append(line)
             used += len(line) + 1
         shown = first + len(selected) - 1
+        text = "\n".join(selected)
+        if for_model:
+            self.record_recall(ref, count_tokens(text), session_id=artifact.session_id, input_price=input_price)
         return {
             "ref": ref,
-            "text": "\n".join(selected),
+            "text": text,
             "start": first,
             "end": shown,
             "total_lines": len(lines),

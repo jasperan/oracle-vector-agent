@@ -11,7 +11,9 @@ from typing import Any
 import oracledb
 
 from .compaction import DEFAULT_TARGET_TOKENS
-from .oracle import OracleConfig
+from .oracle import OracleArtifactStore, OracleConfig, ensure_schema
+from .oracle.config import ENV_PREFIX, parse_price
+from .oracle.store import CLI_SESSION
 from .plugin import VectorAgent
 from .scorer import DEFAULT_ALPHA, DEFAULT_TEMPERATURE
 from .setup import cmd_doctor, cmd_setup, cmd_up
@@ -117,12 +119,63 @@ def cmd_recall(args: argparse.Namespace) -> int:
     return 0
 
 
+def _dollars(value: float) -> str:
+    return f"${value:,.2f}" if abs(value) >= 1 else f"${value:.4f}"
+
+
+def render_savings(stats: dict[str, Any], session_id: str | None = None) -> str:
+    """Describe the savings for a person; ASCII, for any terminal."""
+    scope = f"session {session_id}" if session_id else "all sessions"
+    if not stats["events"]:
+        return (
+            f"No savings recorded for {scope} yet. They appear once a connected agent gets a long tool result.\n"
+            "Nothing after a while? Run `oracle-vector-agent doctor`."
+        )
+    output = f"{stats['in_tokens']:,} -> {stats['out_tokens']:,} tokens"
+    if stats["recalls"]:
+        output += f", with {stats['recalled_tokens']:,} read back later"
+    summary = [
+        ("Tool output", output),
+        ("Saved", f"{stats['saved_tokens']:,} tokens ({stats['reduction']:.0%})"),
+    ]
+    cost = f"about {_dollars(stats['saved_usd'])} less"
+    if stats["sessions"] > 1:
+        cost += f", {_dollars(stats['saved_usd'] / stats['sessions'])} per session ({stats['sessions']:,} sessions)"
+    summary.append(("Task cost", cost))
+    lines = [f"Oracle Vector Agent savings, {scope} since {stats['since']}", ""]
+    lines += [f"  {label:<13}{value}" for label, value in summary]
+    lines += ["", f"  {'Tool':<13}{'Results':>9}{'Shaped':>9}{'Before':>14}{'After':>14}{'Cut':>7}"]
+    for row in stats["tools"]:
+        cut = 1 - row["out_tokens"] / row["in_tokens"] if row["in_tokens"] else 0.0
+        lines.append(
+            f"  {row['tool'][:12]:<13}{row['events']:>9,}{row['shaped']:>9,}"
+            f"{row['in_tokens']:>14,}{row['out_tokens']:>14,}{cut:>7.0%}"
+        )
+    lines += [
+        "",
+        "Tokens are estimates (characters / 4). Cost counts each saved token once, as uncached input:",
+        "later requests that would have sent it again add to it, extra steps by the agent reduce it.",
+    ]
+    if stats["unpriced_tokens"]:
+        lines.append(
+            f"{stats['unpriced_tokens']:,} saved tokens have no known model price and use "
+            f"{_dollars(stats['input_price'])} per million.\n"
+            f"Set yours with --input-price or {ENV_PREFIX}INPUT_PRICE."
+        )
+    return "\n".join(lines)
+
+
 def cmd_stats(args: argparse.Namespace) -> int:
-    agent = open_agent(args)
+    conn = _config(args).connect()
     try:
-        _print_json(agent.store.stats(None if args.all else args.session))
+        ensure_schema(conn)
+        stats = OracleArtifactStore(conn).stats(args.session, price=args.input_price)
     finally:
-        agent.close()
+        conn.close()
+    if args.json:
+        _print_json(stats)
+    else:
+        print(render_savings(stats, args.session))
     return 0
 
 
@@ -163,7 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
     database.add_argument("--dsn", help="user/password@host:port/service; defaults to the saved config")
     database.add_argument("--reranker-model", help="Oracle mining model to rank with")
     agent = argparse.ArgumentParser(add_help=False, parents=[database])
-    agent.add_argument("--session", default="cli", help="session id for artifacts and telemetry")
+    agent.add_argument("--session", default=CLI_SESSION, help="session id for artifacts and telemetry")
     agent.add_argument("--alpha", type=float, default=DEFAULT_ALPHA, help="reranker weight, 0 to 1")
     agent.add_argument("--temperature", type=float, default=DEFAULT_TEMPERATURE, help="reranker sigmoid scale")
     agent.add_argument("--max-rerank-items", type=int, default=0, help="lines to rerank per call, 0 for all")
@@ -220,11 +273,16 @@ def build_parser() -> argparse.ArgumentParser:
     recall.add_argument("--json", action="store_true")
     recall.set_defaults(func=cmd_recall)
 
-    stats = sub.add_parser("stats", parents=[agent], help="show token savings")
-    stats.add_argument("--all", action="store_true", help="summarize every session")
+    stats = sub.add_parser("stats", help="show the tokens and cost saved so far, over all sessions")
+    stats.add_argument("--dsn", help="user/password@host:port/service; defaults to the saved config")
+    stats.add_argument("--session", help="only this session")
+    stats.add_argument(
+        "--input-price", type=parse_price, help="USD per million input tokens where the model's price is unknown"
+    )
+    stats.add_argument("--json", action="store_true")
     stats.set_defaults(func=cmd_stats)
 
-    prune = sub.add_parser("prune", parents=[agent], help="delete stored output older than --days")
+    prune = sub.add_parser("prune", parents=[agent], help="delete output and commands older than --days")
     prune.add_argument("--days", type=float, required=True)
     prune.set_defaults(func=cmd_prune)
 

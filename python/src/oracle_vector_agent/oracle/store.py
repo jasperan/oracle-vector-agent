@@ -7,7 +7,14 @@ from typing import Any
 
 from ..text import artifact_ref
 from ..tokens import count_tokens
-from .config import acquire, fit_bytes, read_text
+from .config import acquire, fit_bytes, input_price, read_text
+
+# Commands typed by hand print to a terminal, so they save no model any tokens.
+CLI_SESSION = "cli"
+RECALL_TOOL = "read_artifact"
+_SAVED = "(in_tokens - out_tokens)"
+# Adapters record the price of the model in use when the harness tells them.
+_PRICE = "JSON_VALUE(stats, '$.input_price' RETURNING NUMBER)"
 
 
 @dataclass
@@ -110,48 +117,88 @@ class OracleArtifactStore:
             )
             c.commit()
 
-    def stats(self, session_id: str | None = None) -> dict[str, Any]:
-        """Summarize one session, or every session when none is given."""
-        where = "WHERE session_id = :session_id" if session_id else ""
-        params = {"session_id": fit_bytes(session_id, 200)} if session_id else {}
+    def stats(self, session_id: str | None = None, *, price: float | None = None) -> dict[str, Any]:
+        """Summarize one session, or every agent session when none is given.
+
+        ``out_tokens`` is what the model received: shaped results and what it
+        read back later. ``price`` is USD per million input tokens for results
+        without a recorded model price.
+        """
+        price = input_price() if price is None else price
+        where = f"WHERE session_id {'=' if session_id else '<>'} :session_id"
+        params = {"session_id": fit_bytes(session_id or CLI_SESSION, 200)}
         with acquire(self.conn) as c:
             cur = c.cursor()
             cur.execute(
                 f"""
-                SELECT COUNT(*), NVL(SUM(in_tokens), 0), NVL(SUM(out_tokens), 0), NVL(SUM(shaped), 0)
+                SELECT tool, COUNT(*), SUM(shaped), SUM(in_tokens), SUM(out_tokens),
+                       SUM({_SAVED} * NVL({_PRICE}, :price)) / 1e6,
+                       SUM(CASE WHEN {_PRICE} IS NULL THEN {_SAVED} ELSE 0 END)
                 FROM vector_agent_events {where}
+                GROUP BY tool ORDER BY SUM({_SAVED}) DESC
                 """,
-                params,
+                {**params, "price": price},
             )
-            events, tokens_in, tokens_out, shaped = map(int, cur.fetchone())
+            tools = []
+            recalls = recalled = unpriced = 0
+            usd = 0.0
+            for tool, events, shaped, tokens_in, tokens_out, saved_usd, without_price in cur:
+                usd += float(saved_usd)
+                unpriced += int(without_price)
+                if tool == RECALL_TOOL:
+                    recalls, recalled = int(events), int(tokens_out)
+                    continue
+                tools.append(
+                    {
+                        "tool": tool or "other",
+                        "events": int(events),
+                        "shaped": int(shaped),
+                        "in_tokens": int(tokens_in),
+                        "out_tokens": int(tokens_out),
+                    }
+                )
+            cur.execute(
+                f"SELECT COUNT(DISTINCT session_id), MIN(created_at) FROM vector_agent_events {where}", params
+            )
+            sessions, since = cur.fetchone()
             counts = {}
             for name in ("artifacts", "compactions"):
                 cur.execute(f"SELECT COUNT(*) FROM vector_agent_{name} {where}", params)
                 counts[name] = int(cur.fetchone()[0])
+        total = {key: sum(row[key] for row in tools) for key in ("events", "shaped", "in_tokens", "out_tokens")}
+        total["out_tokens"] += recalled
+        saved = total["in_tokens"] - total["out_tokens"]
         return {
-            "events": events,
-            "shaped": shaped,
-            "in_tokens": tokens_in,
-            "out_tokens": tokens_out,
-            "saved_tokens": tokens_in - tokens_out,
-            "reduction": 1 - tokens_out / tokens_in if tokens_in else 0.0,
+            "sessions": int(sessions),
+            "since": since.date().isoformat() if since else None,
+            **total,
+            "recalls": recalls,
+            "recalled_tokens": recalled,
+            "saved_tokens": saved,
+            "reduction": saved / total["in_tokens"] if total["in_tokens"] else 0.0,
+            "saved_usd": usd,
+            "input_price": price,
+            "unpriced_tokens": unpriced,
+            "tools": tools,
             **counts,
         }
 
     def prune(self, days: float) -> dict[str, int]:
-        """Delete stored output and telemetry older than ``days``."""
-        deleted = {}
+        """Delete output and commands older than ``days``.
+
+        Token counts stay, so the savings in ``stats`` keep adding up.
+        """
+        old = "WHERE created_at < SYSTIMESTAMP - NUMTODSINTERVAL(:days, 'DAY')"
         with acquire(self.conn) as c:
             cur = c.cursor()
-            for name in ("artifacts", "events", "compactions"):
-                cur.execute(
-                    f"DELETE FROM vector_agent_{name} "
-                    "WHERE created_at < SYSTIMESTAMP - NUMTODSINTERVAL(:days, 'DAY')",
-                    days=days,
-                )
-                deleted[name] = cur.rowcount
+            cur.execute(f"DELETE FROM vector_agent_artifacts {old}", days=days)
+            artifacts = cur.rowcount
+            cur.execute(
+                f"UPDATE vector_agent_events SET source = NULL {old} AND source IS NOT NULL", days=days
+            )
+            commands = cur.rowcount
             c.commit()
-        return deleted
+        return {"artifacts": artifacts, "commands": commands}
 
 
 class OracleSink:

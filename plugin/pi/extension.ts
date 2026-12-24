@@ -10,9 +10,12 @@ import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@earendil-
 import {
   VectorAgentWorker,
   contentText,
+  inputPrice,
   isArtifactRef,
   isRecord,
   numberField,
+  savingsStatus,
+  savingsText,
   stringField,
   type ToolResult,
 } from "../shared/worker.ts";
@@ -62,6 +65,17 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
     return worker as VectorAgentWorker;
   }
 
+  /** Runs beside the session: a tool result never waits for the status bar. */
+  async function showSavings(ctx: ExtensionContext): Promise<void> {
+    if (!ctx.hasUI) return;
+    try {
+      const report = await workerFor(ctx).savings();
+      ctx.ui.setStatus(STATUS_KEY, savingsStatus(report));
+    } catch {
+      // Oracle is unavailable, or the session has ended.
+    }
+  }
+
   pi.on("input", (event) => {
     if (event.text.trim()) prompt = event.text;
     return undefined;
@@ -69,6 +83,7 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
 
   pi.on("session_start", (_event, ctx) => {
     workerFor(ctx).warm();
+    void showSavings(ctx);
   });
 
   pi.on("session_shutdown", () => {
@@ -85,27 +100,29 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
           path,
           numberField(event.input, "offset"),
           numberField(event.input, "limit"),
+          inputPrice(ctx.model),
         );
         return { content: [{ type: "text", text: artifact.text }], isError: false };
       } catch (error) {
         return { content: [{ type: "text", text: `Cannot read ${path}: ${String(error)}` }], isError: true };
       }
     }
-    const outcome = await workerFor(ctx).shape(describe(event), { messages: sessionMessages(ctx), intent: prompt });
+    const outcome = await workerFor(ctx).shape(describe(event), {
+      messages: sessionMessages(ctx),
+      intent: prompt,
+      inputPrice: inputPrice(ctx.model),
+    });
     if (!outcome) return undefined;
-    if (ctx.hasUI) {
-      ctx.ui.setStatus(STATUS_KEY, `◆ Oracle Vector Agent: ${outcome.in_tokens} → ${outcome.out_tokens} tokens`);
-    }
+    void showSavings(ctx);
     const images = event.content.filter((part) => part.type !== "text");
     return { content: [{ type: "text", text: outcome.text }, ...images] };
   });
 
   pi.registerCommand("oracle-vector-agent", {
-    description: "Show the tokens Oracle Vector Agent saved in this session",
+    description: "Show the tokens and cost Oracle Vector Agent saved, in this session and in total",
     handler: async (_args, ctx) => {
       try {
-        const stats = await workerFor(ctx).stats();
-        ctx.ui.notify(`◆ Oracle Vector Agent: ${stats.saved_tokens} tokens saved in ${stats.events} tool results`, "info");
+        ctx.ui.notify(savingsText(await workerFor(ctx).savings()), "info");
       } catch (error) {
         ctx.ui.notify(`Oracle Vector Agent is unavailable: ${String(error)}`, "warning");
       }

@@ -185,14 +185,35 @@ These are small fixtures written for this project. They catch regressions; they 
 alias ova=~/.oracle-vector-agent/bin/oracle-vector-agent
 
 ova doctor                    # is the database ready?
-ova stats --all               # tokens saved so far
-ova prune --days 30           # delete older stored output
+ova stats                     # tokens and cost saved so far, over all sessions
+ova prune --days 30           # delete older output and commands, keep the totals
 ova expand 'local://000101.log:9-80'
 pytest | ova shape --tool bash --command pytest --query "fix the failing test"
 ova spot src/app.py --query "where are plans built?" --top 10
 ```
 
-In pi and omp, `/oracle-vector-agent` shows the savings of the current session.
+### Your savings
+
+`ova stats` adds up every session of every connected agent. The numbers here are an example:
+
+```text
+Oracle Vector Agent savings, all sessions since 2026-12-22
+
+  Tool output  102,400 -> 22,528 tokens, with 2,048 read back later
+  Saved        79,872 tokens (78%)
+  Task cost    about $0.0799 less, $0.0067 per session (12 sessions)
+
+  Tool           Results   Shaped        Before         After    Cut
+  bash                70       58        81,920        14,336    82%
+  read                22       12        20,480         6,144    70%
+```
+
+pi and omp also keep the running total in the status bar, and `/oracle-vector-agent` compares this session with all time.
+
+- Lines the model read back are subtracted. Results under 800 characters and commands you run by hand are not counted.
+- Cost is an estimate: saved tokens times the input price, each token counted once. It leaves out later requests, which would have sent the token again, and extra steps the agent took. [Measured results](#measured-results) has a real before and after.
+- pi and omp report the price of the model you use. For the other agents, set it in USD per million tokens with `--input-price` or `ORACLE_VECTOR_AGENT_INPUT_PRICE`; the default is $1.00.
+- `--session <id>` narrows the report, and `--json` prints it for scripts.
 
 > [!WARNING]
 > Tool output can contain secrets, and the originals are stored until you delete them with `prune`. Use a database you trust.

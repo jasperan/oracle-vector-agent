@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 
+def tokens_for(chars: int) -> int:
+    return (chars + 3) // 4
+
+
 def count_tokens(text: str) -> int:
-    if not text:
-        return 0
-    return (len(text) + 3) // 4
+    return tokens_for(len(text))

@@ -46,10 +46,10 @@ How the Python package shapes a tool result, and what it keeps in Oracle AI Data
 | Table | Holds |
 | --- | --- |
 | `VECTOR_AGENT_ARTIFACTS` | original tool output as a `CLOB`, behind `local://` references |
-| `VECTOR_AGENT_EVENTS` | tokens before and after, tool, command, and steps of each call |
+| `VECTOR_AGENT_EVENTS` | tokens before and after, tool, command, and steps of each call; lines the model read back |
 | `VECTOR_AGENT_COMPACTIONS` | token counts and a summary of each compaction |
 
-Nothing is deleted automatically. `oracle-vector-agent prune --days 30` removes older rows.
+Nothing is deleted automatically. `oracle-vector-agent prune --days 30` deletes older output and the commands that produced it. Token counts stay, so `oracle-vector-agent stats` keeps its totals.
 
 Optional parts create their own tables the first time you use them: `OracleVS` (`VECTOR_AGENT_ITEMS`), Oracle Agent Memory, and the LangGraph checkpointer and store.
 

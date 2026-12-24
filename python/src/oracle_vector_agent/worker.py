@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from .plugin import VectorAgent
+from .tokens import tokens_for
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +90,11 @@ def handle(agent: VectorAgent, request: dict[str, Any]) -> Any:
         return {"pong": True}
     if op == "shape":
         outcome = agent.shape(
-            request["input"], messages=request.get("messages"), intent=request.get("intent"), session_id=session_id
+            request["input"],
+            messages=request.get("messages"),
+            intent=request.get("intent"),
+            session_id=session_id,
+            input_price=request.get("input_price"),
         )
         return dataclasses.asdict(outcome)
     if op == "rank":
@@ -103,11 +108,27 @@ def handle(agent: VectorAgent, request: dict[str, Any]) -> Any:
         )
         return {"messages": messages, "plan": plan.summary()}
     if op == "read_artifact":
-        return agent.read_artifact(request["ref"], offset=request.get("offset"), limit=request.get("limit"))
+        return agent.read_artifact(
+            request["ref"],
+            offset=request.get("offset"),
+            limit=request.get("limit"),
+            for_model=True,
+            input_price=request.get("input_price"),
+        )
+    if op == "record_recall":
+        agent.record_recall(
+            request["ref"],
+            tokens_for(request["chars"]),
+            session_id=session_id,
+            input_price=request.get("input_price"),
+        )
+        return None
     if op == "recall":
         return {"results": agent.recall(request["query"], session_id=session_id)}
     if op == "stats":
         return agent.stats(session_id)
+    if op == "savings":
+        return {"session": agent.stats(session_id), "total": agent.store.stats()}
     raise ValueError(f"unknown operation: {op!r}")
 
 
