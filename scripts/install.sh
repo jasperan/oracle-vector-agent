@@ -5,13 +5,13 @@
 #   scripts/install.sh claude codex         only these
 #   scripts/install.sh --project pi         into the current project (pi, opencode)
 #
-# Agents: claude codex gemini qwen cline pi opencode crush
+# Agents: claude codex gemini qwen cline pi omp opencode crush
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 home="${ORACLE_VECTOR_AGENT_HOME:-$HOME/.oracle-vector-agent}"
 name="oracle-vector-agent"
-supported=(claude codex gemini qwen cline pi opencode crush)
+supported=(claude codex gemini qwen cline pi omp opencode crush)
 project=0
 agents=()
 
@@ -71,6 +71,10 @@ install_cline() {
 
 install_pi() {
   if [ "$project" -eq 1 ]; then pi install "$root" -l; else pi install "$root"; fi
+}
+
+install_omp() {
+  omp plugin link "$root"
 }
 
 install_opencode() {

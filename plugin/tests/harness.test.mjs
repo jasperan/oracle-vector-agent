@@ -178,3 +178,116 @@ test("Cline: shapes each entry of a batched result", oracle, async () => {
   assert.match(await recall.execute({ ref: refIn(log.result) }), /401 unauthorized/);
   dispose();
 });
+
+/** Load the omp extension with a session that answers like omp's. */
+async function ompSession(prompt) {
+  const handlers = new Map();
+  const { default: extension } = await import("../omp/extension.ts");
+  extension({ on: (event, handler) => handlers.set(event, handler), registerCommand: () => {} });
+  const folder = mkdtempSync(join(tmpdir(), "ova-omp-"));
+  let next = 0;
+  const pathOf = (id) => join(folder, `${id}.log`);
+  const save = async (text) => {
+    writeFileSync(pathOf(next), text);
+    return String(next++);
+  };
+  const user = (content, attribution) => ({ type: "message", message: { role: "user", content, attribution } });
+  const ctx = {
+    hasUI: false,
+    agent: { kind: "main" },
+    sessionManager: {
+      getSessionId: () => "omp-test",
+      getBranch: () => [user(prompt, "user"), user("Background job finished: button colors", "agent")],
+      saveArtifact: save,
+      getArtifactPath: async (id) => pathOf(id),
+    },
+  };
+  return {
+    save,
+    saved: (id) => readFileSync(pathOf(id), "utf8"),
+    result: (toolName, input, text, extra = {}) =>
+      handlers.get("tool_result")(
+        { toolName, toolCallId: "call-1", input, content: [{ type: "text", text }], isError: false, ...extra },
+        ctx,
+      ),
+    close: () => {
+      handlers.get("session_shutdown")({}, ctx);
+      rmSync(folder, { recursive: true, force: true });
+    },
+  };
+}
+
+const numbered = (text) => text.trimEnd().split("\n").map((line, index) => `${index + 1}|${line}`).join("\n");
+
+test("omp: shapes shell output and keeps the exit code", oracle, async () => {
+  const omp = await ompSession("Why was ada signed out?");
+  const log = fixture("app.log");
+  const patch = await omp.result("bash", { command: "cat app.log; exit 3" }, `${log}\n\n[exit code 3]`);
+  const shaped = textOf(patch.content);
+  assert.match(shaped, /401 unauthorized/);
+  assert.match(shaped, /\[exit code 3\]\nFull output: local:\/\/0\.log$/);
+  assert.ok(shaped.length < log.length * 0.2);
+  assert.equal(omp.saved(0), log.trimEnd());
+  omp.close();
+});
+
+test("omp: ranks the whole output when omp cut its middle", oracle, async () => {
+  const omp = await ompSession("Why does token refresh fail?");
+  const lines = Array.from({ length: 4000 }, (_, i) => `INFO request ${i} served`);
+  lines[2000] = "ERROR token refresh failed: 401";
+  const spill = await omp.save(lines.join("\n"));
+  const notice = `[Showing lines 1-500 and 3501-4000 of 4000; 3,000 middle lines elided. Read local://${spill}.log for full output]`;
+  const cut = [...lines.slice(0, 500), ...lines.slice(3500), "", notice].join("\n");
+  const details = { meta: { truncation: { artifactId: spill } } };
+  const shaped = textOf((await omp.result("bash", { command: "serve" }, cut, { details })).content);
+  assert.match(shaped, /ERROR token refresh failed: 401/);
+  assert.match(shaped, /lines 1-1998 omitted/);
+  assert.equal(shaped.match(/local:\/\//g).length, 1);
+  assert.ok(shaped.endsWith(`Full output: local://${spill}.log`));
+  omp.close();
+});
+
+test("omp: shapes a file read, keeping its edit tag and page notice", oracle, async () => {
+  const omp = await ompSession("Why was ada signed out?");
+  const log = fixture("app.log");
+  const page = "[Showing lines 1-160 of 900. Use :161- to continue]";
+  const text = `[app.log#0A1B]\n${numbered(log)}\n\n${page}`;
+  const patch = await omp.result("read", { path: "app.log" }, text, { details: { readTarget: { path: "app.log" } } });
+  const shaped = textOf(patch.content);
+  assert.ok(shaped.startsWith("[app.log#0A1B]\n"));
+  assert.match(shaped, /^ *91\| .*401 unauthorized/m);
+  assert.ok(shaped.includes(`${page}\nFull output: local://0.log`));
+  assert.equal(omp.saved(0), log.trimEnd());
+  omp.close();
+});
+
+test("omp: leaves alone what must stay exact or is already condensed", async () => {
+  // This worker would shorten anything it is asked about.
+  const script = `
+    console.log('{"event":"ready"}');
+    process.stdin.on("data", (line) => {
+      const id = JSON.parse(line).id;
+      const result = { text: "short\\nFull output: local://1.log:1-9", steps: ["window"], artifact_ref: "local://1.log:1-9" };
+      console.log(JSON.stringify({ id, ok: true, result }));
+    });`;
+  await withWorkerScript(script, async () => {
+    const omp = await ompSession("Why was ada signed out?");
+    const log = fixture("app.log");
+    const read = (details, path = "app.log", text = numbered(log)) =>
+      omp.result("read", { path }, text, { details: { readTarget: { path }, ...details } });
+    const bash = (command, extra) => omp.result("bash", { command }, log, extra);
+    assert.ok(await bash("cat app.log"));
+    assert.ok(await read({}));
+
+    assert.equal(await bash("cat app.log", { parentToolCallId: "eval-1" }), undefined);
+    assert.equal(await bash("cat local://0.log"), undefined);
+    assert.equal(await bash("pytest", { details: { meta: { minimized: { artifactId: "0" } } } }), undefined);
+    assert.equal(await bash("serve", { details: { meta: { truncation: {} } } }), undefined);
+    assert.equal(await read({ summary: { elidedLines: 90 } }), undefined);
+    assert.equal(await read({ readTarget: { path: "app.log", sel: "1-160" } }), undefined);
+    assert.equal(await read({}, "local://0.log"), undefined);
+    assert.equal(await read({}, "app.log", log), undefined);
+    assert.equal(await omp.result("grep", { pattern: "x" }, log), undefined);
+    omp.close();
+  });
+});

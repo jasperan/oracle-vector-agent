@@ -1,6 +1,6 @@
 # Coding agent integrations
 
-One engine, eight coding agents. Each adapter hands a finished tool result to the engine and gives the shaped text back to the model. How well that works depends on what each agent allows.
+One engine, nine coding agents. Each adapter hands a finished tool result to the engine and gives the shaped text back to the model. How well that works depends on what each agent allows.
 
 | Agent | Tested with | Where it hooks in | Tools shaped | Failed commands | Reads omitted lines with |
 | --- | --- | --- | --- | --- | --- |
@@ -10,6 +10,7 @@ One engine, eight coding agents. Each adapter hands a finished tool result to th
 | Qwen Code | 0.31.0 | `PostToolUse` hook | shell, reads, search, MCP tools | not shaped | `read_artifact` over MCP |
 | Cline CLI | 3.0.77 | plugin, `afterTool` | commands, reads, search | shaped | `read_artifact` tool |
 | pi | 1.10.0 | extension, `tool_result` | bash, read, grep, find, ls | shaped | its own `read` |
+| omp | 19.8.14 | extension, `tool_result` | bash, read | shaped | its own `read` |
 | OpenCode | 2.0.18 | plugin, `execute.after` | shell, read, grep, glob | shaped | its own `read` |
 | Crush, other MCP clients | 0.94.1 | MCP proxy | tools of proxied MCP servers | shaped | `read_artifact` over MCP |
 
@@ -49,12 +50,13 @@ Without `-- <command>`, `oracle-vector-agent mcp` serves `read_artifact` alone.
 - **Gemini CLI** has no output rewrite. The replacement arrives as a denied result, prefixed with `Tool result blocked:`, and the text says that nothing was blocked. Its `<untrusted_context>` markers are kept around the output.
 - **Qwen Code** needs 0.30.5 or later. A command with a non-zero exit fires `PostToolUseFailure`, which cannot replace output, so failing test runs reach the model in full. The model finds `read_artifact` through Qwen's `tool_search`.
 - **Cline** gives a hook three seconds. The adapter ranks at most 24 lines per result to stay inside that, and a result that arrives while the worker is still starting is left as it is. Cline copies the plugin when it installs, so run `scripts/install.sh cline` again after an update.
+- **omp** (Oh My Pi) condenses some results itself: outlines of source and Markdown files, test-run summaries, capped `grep` and `glob`. The adapter leaves those alone and shapes long shell output and whole-file reads. When omp cuts the middle out of a long output, the adapter ranks the complete text (up to 4 MB), so a failure in the middle still shows. `local://` belongs to omp, so the original is also saved as an omp spill file and the reference points there; it works in every omp tool, even when the database is down. Results of tool calls made from `eval` code and output of background jobs are not shaped. Subagents share one worker.
 - **Crush** has a `PreToolUse` hook but nothing that runs after a tool. Rewriting its shell commands to pipe through the engine would change what its permission rules see, so built-in tools are left alone and only MCP servers are proxied.
-- **Windows:** pi, OpenCode, and Cline run natively. The others use a Unix socket; run them in WSL.
+- **Windows:** pi, omp, OpenCode, and Cline run natively. The others use a Unix socket; run them in WSL.
 
 ## How the adapters run
 
-- **pi, OpenCode, Cline** start one Python worker per process and talk to it over stdin and stdout ([`plugin/shared/worker.ts`](../plugin/shared/worker.ts)).
+- **pi, omp, OpenCode, Cline** start one Python worker per process and talk to it over stdin and stdout ([`plugin/shared/worker.ts`](../plugin/shared/worker.ts)).
 - **Claude Code, Codex, Gemini CLI, Qwen Code, and the MCP server** start a new process per event. Those processes need only the Python standard library ([`plugin/bridge/`](../plugin/bridge)) and share one daemon over a Unix socket in a directory only you can read. The first prompt starts it; it exits after 30 idle minutes.
 
 Every adapter fails open. If the database is down, the worker crashes, or a request times out, the model gets the original result. The engine never drops a line before the original is stored.
@@ -78,7 +80,7 @@ Generic `ORACLE_USER`, `ORACLE_PASSWORD`, and `ORACLE_DSN` are ignored on purpos
 
 ## Verification
 
-Each integration was driven end to end with the agent's real binary. Claude Code ran against its own model; the others ran against a local mock model that asked for `cat app.log`, a failing test script, and a recall, and recorded what the agent sent back. In every case the text in the next model request was the shaped one, with the exceptions listed above.
+Each integration was driven end to end with the agent's real binary. Claude Code and omp ran against a real model; the others ran against a local mock model that asked for `cat app.log`, a failing test script, and a recall, and recorded what the agent sent back. In every case the text in the next model request was the shaped one, with the exceptions listed above.
 
 The automated tests cover the same paths without the agents installed:
 

@@ -23,6 +23,7 @@
     "langgraph-oracledb",
     "mcp",
     "oamp",
+    "omp-package",
     "onnx",
     "opencode-plugin",
     "oracle",
@@ -35,6 +36,11 @@
     "token-reduction",
     "tool-output-shaping"
   ],
+  "omp": {
+    "extensions": [
+      "./plugin/omp/extension.ts"
+    ]
+  },
   "pi": {
     "extensions": [
       "./plugin/pi/extension.ts"

@@ -65,7 +65,7 @@ Both commands write `~/.oracle-vector-agent/config.json` (readable only by the u
 
 ## 4. Connect the coding agent
 
-Pass the name of the agent you are running in: `claude`, `codex`, `gemini`, `qwen`, `cline`, `pi`, `opencode`, or `crush`.
+Pass the name of the agent you are running in: `claude`, `codex`, `gemini`, `qwen`, `cline`, `pi`, `omp`, `opencode`, or `crush`.
 
 ```bash
 ~/.oracle-vector-agent/src/scripts/install.sh <agent>

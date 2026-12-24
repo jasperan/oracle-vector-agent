@@ -277,8 +277,8 @@ export class VectorAgentWorker {
     return this.#request<Artifact>("read_artifact", { ref, offset, limit });
   }
 
-  stats(): Promise<SessionStats> {
-    return this.#request<SessionStats>("stats", {});
+  stats(sessionId = this.sessionId): Promise<SessionStats> {
+    return this.#request<SessionStats>("stats", { session_id: sessionId });
   }
 
   /** End the worker. It exits when its stdin closes; a wedged one is killed. */

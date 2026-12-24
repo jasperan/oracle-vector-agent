@@ -18,6 +18,7 @@ Oracle Vector Agent hands it the failures instead, and keeps the rest one read a
 <a href="docs/HARNESS-PLUGINS.md"><img alt="Qwen Code" src="https://img.shields.io/badge/Qwen%20Code-extension-615CED"></a>
 <a href="docs/HARNESS-PLUGINS.md"><img alt="Cline" src="https://img.shields.io/badge/Cline-plugin-0E9F6E"></a>
 <a href="docs/HARNESS-PLUGINS.md"><img alt="pi" src="https://img.shields.io/badge/pi-extension-6E56CF"></a>
+<a href="docs/HARNESS-PLUGINS.md"><img alt="omp" src="https://img.shields.io/badge/omp-extension-B4531A"></a>
 <a href="docs/HARNESS-PLUGINS.md"><img alt="OpenCode" src="https://img.shields.io/badge/OpenCode-plugin-1F6FEB"></a>
 <a href="docs/HARNESS-PLUGINS.md"><img alt="Crush and MCP clients" src="https://img.shields.io/badge/Crush%20%2B%20MCP-proxy-C2255C"></a>
 
@@ -55,6 +56,7 @@ gemini -i "$(gh api repos/jasperan/oracle-vector-agent/contents/prompt.md -H 'Ac
 qwen -i  "$(gh api repos/jasperan/oracle-vector-agent/contents/prompt.md -H 'Accept: application/vnd.github.raw')"
 cline -i "$(gh api repos/jasperan/oracle-vector-agent/contents/prompt.md -H 'Accept: application/vnd.github.raw')"
 pi       "$(gh api repos/jasperan/oracle-vector-agent/contents/prompt.md -H 'Accept: application/vnd.github.raw')"
+omp      "$(gh api repos/jasperan/oracle-vector-agent/contents/prompt.md -H 'Accept: application/vnd.github.raw')"
 opencode --prompt "$(gh api repos/jasperan/oracle-vector-agent/contents/prompt.md -H 'Accept: application/vnd.github.raw')"
 ```
 
@@ -96,6 +98,7 @@ ORACLE_VECTOR_AGENT_PASSWORD='...' plugin/bin/oracle-vector-agent setup \
 | **Qwen Code** | shell, reads, search, MCP tools | output of failing commands cannot be replaced |
 | **Cline** | commands, reads, search | hooks get three seconds, so it ranks fewer lines |
 | **pi** | bash, read, grep, find, ls | |
+| **omp** | bash, read | omp already outlines source files, summarizes test runs, and caps searches, so those stay as omp made them |
 | **OpenCode** | shell, read, grep, glob | version 2 |
 | **Crush**, any MCP client | tools of the MCP servers you proxy | built-in tools stay as they are |
 
@@ -189,7 +192,7 @@ pytest | ova shape --tool bash --command pytest --query "fix the failing test"
 ova spot src/app.py --query "where are plans built?" --top 10
 ```
 
-In pi, `/oracle-vector-agent` shows the savings of the current session.
+In pi and omp, `/oracle-vector-agent` shows the savings of the current session.
 
 > [!WARNING]
 > Tool output can contain secrets, and the originals are stored until you delete them with `prune`. Use a database you trust.
