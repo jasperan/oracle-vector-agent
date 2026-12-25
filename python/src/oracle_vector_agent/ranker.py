@@ -2,7 +2,7 @@
 
 An example is a question, a tool output, and the ranges of lines that answer it
 (``gold``). They come from ``training/train_ranker.py`` or from your own
-sessions: a range the agent read back is a range that should not have been cut.
+sessions: a range the agent opened later is a range that should not have been cut.
 """
 from __future__ import annotations
 
@@ -11,13 +11,12 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from .misses import MAX_READ_BACK_LINES
 from .scorer import BlendedScorer
 from .shaping.shape import shape_tool_result
 from .shaping.types import CallContext, ShapeInput
 from .text import parse_artifact_ref
 
-# A wider read is browsing; it does not say which lines were missed.
-MAX_READ_BACK_LINES = 60
 # A candidate may show this much more than the current model and still win.
 SIZE_TOLERANCE = 1.05
 
@@ -101,5 +100,29 @@ def evaluate(reranker: Any, examples: Iterable[dict[str, Any]], *, max_items: in
     )
 
 
+def improves(own: tuple[Result, Result], public: tuple[Result, Result]) -> bool:
+    """Judge a model trained on misses, each pair as (candidate, current).
+
+    The current model missed those lines by definition, so nearly any other one
+    looks better on them. The public examples show whether it got better or
+    only different.
+    """
+    return (
+        own[0].recall > own[1].recall
+        and public[0].recall >= public[1].recall
+        and public[0].size <= public[1].size * SIZE_TOLERANCE
+    )
+
+
 def is_better(candidate: Result, current: Result) -> bool:
     return candidate.recall > current.recall and candidate.size <= current.size * SIZE_TOLERANCE
+
+
+def table(results: dict[str, Result]) -> str:
+    rows = [f"  {'Model':<30}{'Examples':>9}{'Lines kept':>12}{'Found any':>11}{'Size':>7}{'Median':>10}"]
+    rows += [
+        f"  {name:<30}{result.examples:>9}{result.recall:>12.1%}{result.hits:>11.1%}"
+        f"{result.size:>7.1%}{result.milliseconds:>7.0f} ms"
+        for name, result in results.items()
+    ]
+    return "\n".join(rows)

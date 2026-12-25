@@ -7,6 +7,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -117,6 +118,18 @@ def test_short_checks_and_the_latest_message_reach_the_engine(env, daemon, tmp_p
     transcript.write_text(transcript.read_text() + json.dumps(message("user", "something else")) + "\n")
     run(env, "hook", "codex", stdin=event)
     assert daemon[-1]["messages"] == []
+
+
+def test_a_short_read_reaches_the_engine_and_stays_as_it_is(env, daemon):
+    for command, op in (("sed -n 9,12p a.py", "reopened"), ("echo done", None)):
+        daemon.clear()
+        event = {
+            "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": "x = 1", "session_id": "s",
+            "tool_input": {"command": command},
+        }
+        assert run(env, "hook", "codex", stdin=event).stdout == ""
+        time.sleep(0.2)
+        assert [request["op"] for request in daemon] == ([op] if op else [])
 
 
 @pytest.mark.parametrize(

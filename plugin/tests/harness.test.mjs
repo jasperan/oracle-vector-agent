@@ -86,6 +86,8 @@ test("Claude Code: sends short checks with the agent's latest message", async ()
     ["Now the token test.", "/work", "Run the tests"],
   );
   assert.equal((await claudeBash("echo hi", "hi", messages)).sent.length, 0);
+  // Something was cut above, so a short read may show the omitted lines.
+  assert.equal((await claudeBash("sed -n 9,12p a.py", "x = 1", messages)).sent.length, 1);
 });
 
 test("savings are cumulative, and a new session starts with the total", () => {
@@ -368,7 +370,7 @@ test("omp: ranks the whole output when omp cut its middle", oracle, async () => 
   const details = { meta: { truncation: { artifactId: spill } } };
   const shaped = textOf((await omp.result("bash", { command: "serve" }, cut, { details })).content);
   assert.match(shaped, /ERROR token refresh failed: 401/);
-  assert.match(shaped, /lines 1-1997 omitted/);
+  assert.match(shaped, /lines \d+-\d+ omitted: [\d,]+ INFO/);
   assert.equal(shaped.match(/local:\/\//g).length, 1);
   assert.ok(shaped.endsWith(`Full output: local://${spill}.log`));
   omp.close();

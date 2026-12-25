@@ -208,25 +208,30 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
 
 def cmd_ranker_export(args: argparse.Namespace) -> int:
-    from .ranker import read_back_examples
+    from .learning import misses, write_examples
 
     conn = _config(args).connect()
     try:
-        ensure_schema(conn)
-        examples = list(read_back_examples(OracleArtifactStore(conn).read_backs()))
+        examples = misses(conn)
     finally:
         conn.close()
-    # The file holds tool output, which can contain secrets.
-    descriptor = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-        handle.writelines(json.dumps(example) + "\n" for example in examples)
+    write_examples(Path(args.out), examples)
     held_out = sum(example["held_out"] for example in examples)
-    print(f"{args.out}: {len(examples)} read-backs, {held_out} of them held out for comparisons")
+    print(f"{args.out}: {len(examples)} misses, {held_out} of them held out for comparisons")
     return 0
 
 
+def cmd_ranker_train(args: argparse.Namespace) -> int:
+    from .learning import train
+
+    model = train(_config(args), minimum=args.minimum, base=args.base)
+    if model is None:
+        return 1
+    return cmd_ranker_use(argparse.Namespace(**{**vars(args), "model": model}))
+
+
 def cmd_ranker_compare(args: argparse.Namespace) -> int:
-    from .ranker import evaluate, is_better
+    from .ranker import evaluate, is_better, table
 
     examples = [json.loads(line) for line in _read_text(args.examples).split("\n") if line.strip()]
     examples = [example for example in examples if example.get("held_out", True)][: args.limit]
@@ -239,12 +244,7 @@ def cmd_ranker_compare(args: argparse.Namespace) -> int:
         conn.close()
     if None in results.values():
         raise ValueError(f"{args.examples} has no example that the engine shortens")
-    print(f"  {'Model':<30}{'Examples':>9}{'Lines kept':>12}{'Found any':>11}{'Size':>7}{'Median':>10}")
-    for name, result in results.items():
-        print(
-            f"  {name:<30}{result.examples:>9}{result.recall:>12.1%}{result.hits:>11.1%}"
-            f"{result.size:>7.1%}{result.milliseconds:>7.0f} ms"
-        )
+    print(table(results))
     better = is_better(results[args.model], results[current])
     print(f"\n{args.model} is {'better' if better else 'not better'} than {current} on these examples.")
     if better and args.use_if_better:
@@ -350,11 +350,15 @@ def build_parser() -> argparse.ArgumentParser:
     prune.add_argument("--days", type=float, required=True)
     prune.set_defaults(func=cmd_prune)
 
-    ranker = sub.add_parser("ranker", help="learn from read-backs, compare ranking models, switch between them")
+    ranker = sub.add_parser("ranker", help="train a ranker on your misses, compare ranking models, switch between them")
     actions = ranker.add_subparsers(dest="action", required=True)
-    export = actions.add_parser("export", parents=[database], help="write the cuts agents read back, for training")
+    export = actions.add_parser("export", parents=[database], help="write the cuts that were wrong, for training")
     export.add_argument("--out", required=True)
     export.set_defaults(func=cmd_ranker_export)
+    train = actions.add_parser("train", parents=[database], help="fine-tune the ranker on what your agents missed")
+    train.add_argument("--base", help="ranker on Hugging Face to start from; default: the latest Tool Output Reranker")
+    train.add_argument("--minimum", type=int, default=200, help="do not train on fewer misses than this")
+    train.set_defaults(func=cmd_ranker_train)
     compare = actions.add_parser("compare", parents=[database], help="measure a loaded model against the current one")
     compare.add_argument("model")
     compare.add_argument("--examples", required=True, help="JSONL from training or from `ranker export`")

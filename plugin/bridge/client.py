@@ -25,6 +25,8 @@ RETRY_AFTER = 30.0
 MAX_SOCKET_PATH = 100
 
 
+# A program that prints files, somewhere in a shell command.
+READER = re.compile(r"(?:^|[\s;&|(])(?:cat|sed|nl|head|tail|bat|less|more)\s")
 # A passing test run is short, yet it is what shows that a failure is gone.
 CHECK = re.compile(
     r"(?:^|[\s;&|/(])(?:pytest|py\.test|unittest|tox|nox|vitest|jest|tsc|vue-tsc|mypy|eslint|ruff\s+check|"
@@ -174,6 +176,22 @@ def request(op: str, **payload: Any) -> Any:
     return response["result"]
 
 
+def reopened(tool_input: Dict[str, Any], session_id: str) -> None:
+    """Tell a running daemon about a short read, which may show lines it just cut."""
+    if tool_input.get("tool") != "read" and not READER.search(tool_input.get("command") or ""):
+        return
+    connection = _connect(socket_path())
+    if connection is None:
+        return
+    message = {"op": "reopened", "input": tool_input, "session_id": session_id}
+    try:
+        with connection:
+            connection.settimeout(1)
+            connection.sendall(json.dumps(message).encode("ascii") + b"\n")
+    except OSError:
+        pass  # Only one example fewer to learn from.
+
+
 def is_check(command: Any) -> bool:
     """The command may run tests, a type check, or a linter."""
     return isinstance(command, str) and bool(CHECK.search(command))
@@ -194,6 +212,7 @@ def shape(
     text = tool_input["text"]
     # The engine passes smaller results through; skip the round trip.
     if len(text) < 800 and not is_check(tool_input.get("command")):
+        reopened(tool_input, session_id)
         return None
     messages = [{"role": "assistant", "content": said}] if said else []
     outcome = request("shape", input=tool_input, session_id=session_id, intent=intent, messages=messages)

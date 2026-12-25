@@ -99,6 +99,9 @@ def handle(agent: VectorAgent, request: dict[str, Any]) -> Any:
         return dataclasses.asdict(outcome)
     if op == "observe":
         return {"note": agent.observe(request["input"], session_id=session_id)}
+    if op == "reopened":
+        agent.record_reopened(request["input"], session_id=session_id)
+        return None
     if op == "rank":
         return {"scores": agent.rank_items(request["items"], query=request.get("query") or "", session_id=session_id)}
     if op == "compact":
@@ -192,7 +195,9 @@ def run_daemon(args: argparse.Namespace) -> int:
             def handle(self) -> None:
                 for line in self.rfile:
                     activity.touch()
-                    self.wfile.write(service.respond(line))
+                    answer = service.respond(line)
+                    with contextlib.suppress(ConnectionError):  # Not every client waits.
+                        self.wfile.write(answer)
                     activity.touch()
 
         previous = os.umask(0o177)

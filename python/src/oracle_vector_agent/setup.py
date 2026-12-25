@@ -19,7 +19,9 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +38,24 @@ from .oracle.schema import TABLES, ensure_schema, existing_tables
 
 DB_USER = "VECTOR_AGENT"
 DB_TABLESPACE = "VECTOR_AGENT_TS"
-MODEL_PRESETS = {
+
+
+@dataclass(frozen=True)
+class HubRanker:
+    """A ranker on Hugging Face, at one commit: a new upload changes nobody's setup."""
+
+    repo: str
+    revision: str
+
+
+RANKER_REPO = "jasperan/tool-output-reranker"
+# Oracle model name -> where it comes from: Hugging Face, or a preset of onnx2oracle.
+# A retrained ranker gets a new name (TOOL_OUTPUT_RANKER_V2). Setup skips names the
+# database already has, so a changed revision alone would reach no existing user.
+MODEL_PRESETS: dict[str, HubRanker | str] = {
+    "TOOL_OUTPUT_RANKER": HubRanker(
+        RANKER_REPO, "ac34ae6866b55d7e96cc0b71297283e21d352159"  # v1
+    ),
     "MS_MARCO_MINILM_L_6_V2": "ms-marco-MiniLM-L-6-v2",
     "MS_MARCO_MINILM_L_12_V2": "ms-marco-MiniLM-L-12-v2",
     "ALL_MINILM_L6_V2": "all-MiniLM-L6-v2",
@@ -223,6 +242,41 @@ def _onnx2oracle_command() -> list[str]:
     ]
 
 
+def _download(ranker: HubRanker, cache: str) -> None:
+    """Fetch the pinned commit and make it the one ``onnx2oracle`` finds in ``cache``."""
+    from huggingface_hub import snapshot_download
+
+    snapshot = Path(snapshot_download(ranker.repo, revision=ranker.revision, cache_dir=cache))
+    refs = snapshot.parent.parent / "refs"
+    refs.mkdir(exist_ok=True)
+    (refs / "main").write_text(ranker.revision, encoding="utf-8")
+
+
+def _onnx2oracle_load(model: str, cfg: OracleConfig, *source: str, **env: str) -> int:
+    # The connect string travels by environment: arguments are visible in `ps`.
+    return subprocess.run(
+        [*_onnx2oracle_command(), "load", "--name", model, *source],
+        env={**os.environ, "ORACLE_DSN": cfg.conn_string(), **env},
+    ).returncode
+
+
+def load_cached_ranker(model: str, cfg: OracleConfig, repo: str, cache: str) -> int:
+    """Load a ranker from a Hugging Face cache folder into Oracle."""
+    # Offline, so that it loads what is in the folder and not the newest upload.
+    return _onnx2oracle_load(
+        model, cfg, "--from-huggingface", repo, "--task", "reranker", "--cache-dir", cache, HF_HUB_OFFLINE="1"
+    )
+
+
+def _load_model(model: str, cfg: OracleConfig) -> int:
+    source = MODEL_PRESETS[model]
+    if isinstance(source, str):
+        return _onnx2oracle_load(model, cfg, source)
+    with tempfile.TemporaryDirectory() as cache:
+        _download(source, cache)
+        return load_cached_ranker(model, cfg, source.repo, cache)
+
+
 def load_missing_models(conn: Any, cfg: OracleConfig) -> int:
     """Load the configured ONNX models that the schema does not have yet."""
     missing = [m for m in (cfg.embedder_model, cfg.reranker_model) if not model_exists(conn, m)]
@@ -231,15 +285,12 @@ def load_missing_models(conn: Any, cfg: OracleConfig) -> int:
         print(f"No preset for {', '.join(unknown)}; load it with onnx2oracle.", file=sys.stderr)
         return 1
     for model in missing:
-        preset = MODEL_PRESETS[model]
-        print(f"Loading in-database ONNX model {model} ({preset}); the first export can take several minutes ...")
-        # The connect string travels by environment: arguments are visible in `ps`.
-        result = subprocess.run(
-            [*_onnx2oracle_command(), "load", preset, "--name", model],
-            env={**os.environ, "ORACLE_DSN": cfg.conn_string()},
-        )
-        if result.returncode != 0:
-            return result.returncode
+        source = MODEL_PRESETS[model]
+        origin = source if isinstance(source, str) else source.repo
+        print(f"Loading in-database ONNX model {model} ({origin}); the first export can take several minutes ...")
+        code = _load_model(model, cfg)
+        if code != 0:
+            return code
         if not model_exists(conn, model):
             print(f"Model {model} is still missing after the load.", file=sys.stderr)
             return 1

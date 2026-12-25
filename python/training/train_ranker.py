@@ -163,7 +163,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--base", default="cross-encoder/ms-marco-MiniLM-L-6-v2")
+    parser.add_argument("--revision", help="commit of --base on Hugging Face")
+    parser.add_argument("--quiet", action="store_true", help="do not print how to load the model")
     parser.add_argument("--read-backs", type=Path, help="examples from `oracle-vector-agent ranker export`")
+    parser.add_argument("--public", type=int, help="train on this many Squeez examples instead of all")
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--batch", type=int, default=64)
     parser.add_argument("--learning-rate", type=float, default=4e-5)
@@ -177,17 +180,25 @@ def main() -> None:
     train, dev, test = squeez("train"), squeez("dev"), squeez("test")
     with open(out / "held-out.jsonl", "w", encoding="utf-8") as handle:
         handle.writelines(json.dumps(example) + "\n" for example in test)
+    own_dev: list[dict] = []
     if args.read_backs:
         own = [json.loads(line) for line in args.read_backs.read_text(encoding="utf-8").splitlines()]
         own = [example for example in own if not example["held_out"]]
-        # A few real misses would drown among ten thousand examples.
-        train += own * max(1, min(10, len(train) // (20 * max(1, len(own)))))
-        print(f"{len(own)} examples from your sessions")
+        own_dev, own = own[::8], [example for i, example in enumerate(own) if i % 8]
+        # Without public examples it would forget them; without repeating them,
+        # a few real misses would drown.
+        train = random.sample(train, min(args.public or len(train), len(train)))
+        train += own * max(1, min(10, len(train) // (4 * max(1, len(own)))))
+        print(f"{len(own) + len(own_dev)} misses from your sessions, {len(train)} examples in all")
 
-    tokenizer = AutoTokenizer.from_pretrained(args.base)
-    model = AutoModelForSequenceClassification.from_pretrained(args.base).to(device)
+    def quality(model) -> float:
+        score = recall(model, encode, dev)
+        return (score + recall(model, encode, own_dev)) / 2 if own_dev else score
+
+    tokenizer = AutoTokenizer.from_pretrained(args.base, revision=args.revision)
+    model = AutoModelForSequenceClassification.from_pretrained(args.base, revision=args.revision, use_safetensors=True).to(device)
     encode = Pairs(tokenizer, device)
-    print(f"{args.base}: recall in the top 10% of lines, dev {recall(model, encode, dev):.3f}", flush=True)
+    print(f"{args.base}: recall in the top 10% of lines, dev {quality(model):.3f}", flush=True)
 
     pairs = sample(train)
     steps = args.epochs * (len(pairs) // args.batch)
@@ -211,7 +222,7 @@ def main() -> None:
             scaler.step(optimizer)
             scaler.update()
             schedule.step()
-        score = recall(model, encode, dev)
+        score = quality(model)
         print(f"epoch {epoch + 1}: dev {score:.3f}, {time.time() - started:.0f} s", flush=True)
         if score > best:
             best = score
@@ -219,6 +230,8 @@ def main() -> None:
         pairs = sample(train)
     model = AutoModelForSequenceClassification.from_pretrained(saved).to(device)
     print(f"held-out test {recall(model, encode, test):.3f}; saved {saved}")
+    if args.quiet:
+        return
     print(
         "\nLoad it next to the current model, then compare the two:\n"
         f"  HF_HUB_OFFLINE=1 onnx2oracle load --from-huggingface {MODEL_ID} --cache-dir {out}/hub "

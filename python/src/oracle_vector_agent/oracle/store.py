@@ -14,6 +14,9 @@ from .config import acquire, fit_bytes, input_price, read_text
 # Commands typed by hand print to a terminal, so they save no model any tokens.
 CLI_SESSION = "cli"
 RECALL_TOOL = "read_artifact"
+# Omitted lines the agent got by opening the file again. That call has its own
+# event with its tokens, so this one is left out of the savings.
+REOPEN_TOOL = "reopened"
 _SAVED = "(in_tokens - out_tokens)"
 # Adapters record the price of the model in use when the harness tells them.
 _PRICE = "JSON_VALUE(stats, '$.input_price' RETURNING NUMBER)"
@@ -202,14 +205,15 @@ class OracleArtifactStore:
                 """
                 SELECT e.artifact_id, e.tool, e.source, e.query, e.kept, a.text,
                        (SELECT JSON_ARRAYAGG(r.source RETURNING CLOB) FROM vector_agent_events r
-                        WHERE r.tool = :recall AND r.artifact_id = e.artifact_id)
+                        WHERE r.tool IN (:recall, :reopen) AND r.artifact_id = e.artifact_id)
                 FROM vector_agent_events e JOIN vector_agent_artifacts a ON a.id = e.artifact_id
                 WHERE e.query IS NOT NULL AND e.kept IS NOT NULL AND e.session_id <> :cli
                   AND EXISTS (SELECT 1 FROM vector_agent_events r
-                              WHERE r.tool = :recall AND r.artifact_id = e.artifact_id)
+                              WHERE r.tool IN (:recall, :reopen) AND r.artifact_id = e.artifact_id)
                 ORDER BY e.id
                 """,
                 recall=RECALL_TOOL,
+                reopen=REOPEN_TOOL,
                 cli=CLI_SESSION,
             )
             for artifact_id, tool, source, query, kept, text, refs in cur:
@@ -251,6 +255,7 @@ class OracleArtifactStore:
         price = input_price() if price is None else price
         where = f"WHERE session_id {'=' if session_id else '<>'} :session_id"
         params = {"session_id": fit_bytes(session_id or CLI_SESSION, 200)}
+        events = f"{where} AND tool <> '{REOPEN_TOOL}'"
         with acquire(self.conn) as c:
             cur = c.cursor()
             cur.execute(
@@ -258,7 +263,7 @@ class OracleArtifactStore:
                 SELECT tool, COUNT(*), SUM(shaped), SUM(in_tokens), SUM(out_tokens),
                        SUM({_SAVED} * NVL({_PRICE}, :price)) / 1e6,
                        SUM(CASE WHEN {_PRICE} IS NULL THEN {_SAVED} ELSE 0 END)
-                FROM vector_agent_events {where}
+                FROM vector_agent_events {events}
                 GROUP BY tool ORDER BY SUM({_SAVED}) DESC
                 """,
                 {**params, "price": price},
@@ -339,6 +344,8 @@ class OracleSink:
         self.store = store
         self.session_id = session_id
         self.call_id = call_id
+        self.saved = ""
 
     def save(self, text: str, label: str) -> str:
+        self.saved = text
         return artifact_ref(self.store.save_artifact(self.session_id, self.call_id, label, text))

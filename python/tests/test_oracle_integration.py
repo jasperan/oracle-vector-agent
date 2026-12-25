@@ -184,8 +184,8 @@ def test_artifact_ranges(agent, session_id):
 
 
 def test_reranker_prefers_relevant_text(oracle_conn):
-    assert model_exists(oracle_conn, "MS_MARCO_MINILM_L_6_V2")
-    assert model_size_bytes(oracle_conn, "MS_MARCO_MINILM_L_6_V2") > 0
+    assert model_exists(oracle_conn, "TOOL_OUTPUT_RANKER")
+    assert model_size_bytes(oracle_conn, "TOOL_OUTPUT_RANKER") > 0
     reranker = OracleOnnxReranker(oracle_conn)
     scores = reranker.probabilities(QUERY, ["navbar css", "test_token_refresh FAILED expected 200 got 401"])
     assert scores[1] > scores[0]
@@ -385,3 +385,22 @@ def test_hook_end_to_end(worker_env, session_id):
     stats = json.loads(report.stdout)
     assert (stats["events"], stats["recalls"]) == (1, 1) and stats["recalled_tokens"] > 0
     subprocess.run(["pkill", "-f", worker_env["ORACLE_VECTOR_AGENT_HOME"]], check=False)
+
+
+def test_lines_opened_again_become_training_examples(oracle_conn, monkeypatch):
+    text = "\n".join(f"def step_{i}(value):  # part {i} of the plan\n    return value + {i}" for i in range(400))
+    lines = text.split("\n")
+    shown = {"tool": "read", "path": "plan.py", "text": "\n".join(lines[700:712])}
+    for learn, expected in (("1", 1), ("0", 0)):
+        monkeypatch.setenv("ORACLE_VECTOR_AGENT_LEARN", learn)
+        session = f"test-{uuid.uuid4().hex[:10]}"
+        agent = VectorAgent(conn=oracle_conn, session_id=session, enable_vector=False, enable_memory=False)
+        cut = agent.shape({"tool": "read", "path": "plan.py", "text": text}, intent="where is step_1 defined?")
+        assert not any(first <= 701 <= last for first, last in cut.kept)
+        before = agent.stats()
+        agent.record_reopened(shown)
+        assert agent.stats() == before, "it is not a call of its own"
+        ref = cut.artifact_ref.split(":1-")[0]
+        found = [miss for miss in agent.store.read_backs() if f"{ref}:701-712" in miss["refs"]]
+        assert len(found) == expected
+        assert not found or found[0]["query"].startswith("where is step_1 defined?")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -9,8 +10,10 @@ from typing import Any
 from . import progress, workspace
 from .compaction import DEFAULT_TARGET_TOKENS, RECENT_STEPS, CompactionPlan, apply_plan, plan_compaction
 from .conversation import call_context
+from .misses import RecentCuts
 from .oracle import OracleArtifactStore, OracleConfig, OracleOnnxReranker, OracleSink, ensure_schema
-from .oracle.store import RECALL_TOOL
+from .oracle.config import ENV_PREFIX
+from .oracle.store import RECALL_TOOL, REOPEN_TOOL
 from .scorer import DEFAULT_ALPHA, DEFAULT_TEMPERATURE, BlendedScorer
 from .shaping.shape import shape_tool_result
 from .shaping.types import CallContext, ShapeInput, ShapeOutcome
@@ -70,6 +73,8 @@ class VectorAgent:
             self._close_conn()
             raise
         self._remembered: dict[str, CallContext] = {}
+        # What the ranker can later be trained on. It stays in this database.
+        self._cuts = RecentCuts() if os.environ.get(f"{ENV_PREFIX}LEARN") != "0" else None
 
     def _open_vector(self) -> Any:
         from .oracle.embedder import OracleOnnxEmbedder
@@ -108,7 +113,11 @@ class VectorAgent:
         call_id = input_.tool_call_id or f"call-{uuid.uuid4().hex[:12]}"
         source = input_.command or input_.path or input_.tool
         context = call_context(messages or [], source, intent, input_.purpose)
-        outcome = shape_tool_result(input_, context, self.scorer, OracleSink(self.store, sid, call_id))
+        sink = OracleSink(self.store, sid, call_id)
+        outcome = shape_tool_result(input_, context, self.scorer, sink)
+        artifact_id = parse_artifact_ref(outcome.artifact_ref)[0] if outcome.artifact_ref else None
+        if artifact_id is None:
+            self.record_reopened(input_, session_id=sid)
         if note := self.observe(input_, session_id=sid):
             outcome.text = f"{note}\n{outcome.text}"
             outcome.steps.append("progress")
@@ -122,12 +131,14 @@ class VectorAgent:
         try:
             self.store.record_event(
                 sid, call_id, input_.tool, source, before, after, outcome.steps, stats,
-                artifact_id=parse_artifact_ref(outcome.artifact_ref)[0] if outcome.artifact_ref else None,
+                artifact_id=artifact_id,
                 project=place.project if place else None,
-                query=context.question if outcome.artifact_ref else None,
+                query=context.question if artifact_id is not None and self._cuts else None,
                 kept=outcome.kept,
                 ranker=self.reranker_model,
             )
+            if self._cuts and artifact_id is not None:
+                self._cuts.add(sid, input_, artifact_id, sink.saved, outcome.kept)
             if self.memory is not None and self._remembered.get(sid) != context:
                 self.memory.remember_call_context(sid, context)
                 self._remembered[sid] = context
@@ -175,6 +186,19 @@ class VectorAgent:
             )
         except Exception:
             logger.warning("could not record a recall", exc_info=True)
+
+    def record_reopened(self, value: ShapeInput | Mapping[str, Any], *, session_id: str | None = None) -> None:
+        """Note which omitted lines a read shows after all, to train the ranker on."""
+        if self._cuts is None:
+            return
+        sid = session_id or self.session_id
+        try:
+            for ref in self._cuts.reopened(sid, ShapeInput.parse(value)):
+                self.store.record_event(
+                    sid, None, REOPEN_TOOL, ref, 0, 0, [], {}, artifact_id=parse_artifact_ref(ref)[0]
+                )
+        except Exception:
+            logger.warning("could not record reopened lines", exc_info=True)
 
     def read_artifact(
         self,

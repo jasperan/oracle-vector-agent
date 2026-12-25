@@ -6,9 +6,9 @@ import json
 
 import pytest
 
-from oracle_vector_agent import cli
+from oracle_vector_agent import cli, learning
 from oracle_vector_agent.oracle.config import OracleConfig
-from oracle_vector_agent.ranker import Result, evaluate, is_better, read_back_examples
+from oracle_vector_agent.ranker import Result, evaluate, improves, is_better, read_back_examples
 
 
 def cut(*refs, artifact_id=1):
@@ -69,6 +69,21 @@ def test_showing_more_is_not_ranking_better():
     assert is_better(result(0.6), result(0.5))
     assert not is_better(result(0.5), result(0.5))
     assert not is_better(result(0.9, size=0.5), result(0.5))
+
+
+def test_misses_alone_do_not_prove_a_ranker_better():
+    own = (result(0.5), result(0.1))
+    assert improves(own, (result(0.6), result(0.6)))
+    assert not improves(own, (result(0.59), result(0.6))), "worse on public examples"
+    assert not improves(own, (result(0.7, size=0.3), result(0.6))), "shows more"
+    assert not improves((result(0.1), result(0.1)), (result(0.7), result(0.6))), "learned nothing from the misses"
+
+
+def test_training_waits_for_enough_misses(monkeypatch, capsys):
+    monkeypatch.setattr(OracleConfig, "connect", lambda self: argparse.Namespace(close=lambda: None))
+    monkeypatch.setattr(learning, "misses", lambda conn: [{**example(), "held_out": i % 5 == 0} for i in range(30)])
+    assert learning.train(OracleConfig("u", "p", "h:1/s"), minimum=200, base=None) is None
+    assert "30 misses collected so far, and training needs 200" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(("candidate", "chosen"), [(0.6, "NEW"), (0.4, "OLD")])

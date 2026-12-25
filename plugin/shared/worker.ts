@@ -138,6 +138,9 @@ export function isCheck(command: string | undefined): boolean {
   return command !== undefined && CHECK.test(command);
 }
 
+/** A program that prints files, somewhere in a shell command. */
+const READER = /(?:^|[\s;&|(])(?:cat|sed|nl|head|tail|bat|less|more)\s/;
+
 /** Mirrors the engine's own minimum, to skip a pointless round trip. */
 export function worthShaping(text: string, command?: string): boolean {
   if (text.length >= 4000 || isCheck(command)) return true;
@@ -199,6 +202,7 @@ export class VectorAgentWorker {
   #closed = false;
   #failedAt = -Infinity;
   #failure: Error | undefined;
+  readonly #cutSessions = new Set<string>();
 
   constructor(options: { sessionId: string; timeoutMs?: number; maxRerankItems?: number }) {
     this.sessionId = options.sessionId;
@@ -311,20 +315,33 @@ export class VectorAgentWorker {
    * small, already dense, or Oracle is unavailable.
    */
   async shape(input: ToolResult, context: ShapeContext = {}): Promise<ShapeOutcome | undefined> {
-    if (!worthShaping(input.text, input.command)) return undefined;
+    const sessionId = context.sessionId ?? this.sessionId;
+    if (!worthShaping(input.text, input.command)) {
+      this.#reopened(input, sessionId);
+      return undefined;
+    }
     try {
       const outcome = await this.#request<ShapeOutcome>("shape", {
         input: { cwd: process.cwd(), ...input },
         messages: context.messages,
         intent: context.intent,
         input_price: context.inputPrice,
-        ...(context.sessionId ? { session_id: context.sessionId } : {}),
+        session_id: sessionId,
       });
+      if (outcome.artifact_ref) this.#cutSessions.add(sessionId);
       return outcome.steps.length > 0 ? outcome : undefined;
     } catch (error) {
       this.#log(`kept the original output: ${String(error)}`);
       return undefined;
     }
+  }
+
+  /** A short read may show lines that were just cut. Nobody waits for the answer. */
+  #reopened(input: ToolResult, sessionId: string): void {
+    if (!this.#cutSessions.has(sessionId) || (input.tool !== "read" && !READER.test(input.command ?? ""))) return;
+    this.#request("reopened", { input, session_id: sessionId }).catch((error) =>
+      this.#log(`could not record reopened lines: ${String(error)}`),
+    );
   }
 
   /**

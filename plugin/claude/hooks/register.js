@@ -7,9 +7,13 @@
 const session = `claude-${crypto.randomUUID()}`
 const launcher = 'exec "${ORACLE_VECTOR_AGENT_HOME:-$HOME/.oracle-vector-agent}/bin/oracle-vector-agent" "$0"'
 let prompt = ''
+let cut = false
 // A passing test run is short, yet it is what shows that a failure is gone.
 const CHECK =
   /(?:^|[\s;&|/(])(?:pytest|py\.test|unittest|tox|nox|vitest|jest|tsc|vue-tsc|mypy|eslint|ruff\s+check|node\s.*--test|(?:cargo|go|deno|bun|npm|pnpm|yarn|make|just)\s+(?:run\s+)?(?:test|t|check|lint|vet|build|clippy|typecheck|type-check))(?=$|[\s:;&|)-])/
+
+// A program that prints files, somewhere in a shell command.
+const READER = /(?:^|[\s;&|(])(?:cat|sed|nl|head|tail|bat|less|more)\s/
 
 const command = (name) => ['sh', '-c', launcher, name]
 
@@ -105,14 +109,18 @@ export function register(on) {
   on('tool.call', { tool: ['Bash', 'Read', 'Grep'] }, async ($, e, next) => {
     const r = await next(e)
     const input = describe(e, r)
-    if (typeof input?.text !== 'string' || (input.text.length < 800 && !CHECK.test(input.command ?? ''))) return r
+    if (typeof input?.text !== 'string') return r
+    // A short read matters once something was cut: it may show the omitted lines.
+    if (input.text.length < 800 && !CHECK.test(input.command ?? '') && !(cut && (e.tool === 'Read' || READER.test(input.command ?? '')))) return r
     try {
       const [said, cwd] = await Promise.all([lastSaid($, e.agentId), $.session.cwd()])
       const run = await $.process.run(command('shape-json'), {
         stdin: JSON.stringify({ input: { ...input, cwd }, session_id: session, intent: prompt, said }),
       })
       const { text } = JSON.parse(run.stdout)
-      return text === null ? r : replace(e, r, text)
+      if (text === null) return r
+      cut = true
+      return replace(e, r, text)
     } catch {
       return r
     }
