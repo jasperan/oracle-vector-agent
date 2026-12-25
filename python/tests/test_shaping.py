@@ -159,6 +159,7 @@ def test_small_file_reads_are_verbatim(path, text):
     ("command", "whole"),
     [
         ("sed -n '1,120p' a.py && echo === && sed -n '1,120p' b.py", True),
+        ("command sed -n 1,120p a.py", True),
         ("cd src && cat a.py | head -120 && head -n 120 b.py", True),
         ("for f in a.py b.py; do echo $f; sed -n 1,120p $f; done", True),
         ("cat a.py b.py", False),

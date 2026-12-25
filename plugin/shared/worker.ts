@@ -317,7 +317,7 @@ export class VectorAgentWorker {
   async shape(input: ToolResult, context: ShapeContext = {}): Promise<ShapeOutcome | undefined> {
     const sessionId = context.sessionId ?? this.sessionId;
     if (!worthShaping(input.text, input.command)) {
-      this.#reopened(input, sessionId);
+      this.reopened(input, sessionId);
       return undefined;
     }
     try {
@@ -336,8 +336,8 @@ export class VectorAgentWorker {
     }
   }
 
-  /** A short read may show lines that were just cut. Nobody waits for the answer. */
-  #reopened(input: ToolResult, sessionId: string): void {
+  /** A read that stays as it is may show lines that were just cut. Nobody waits for the answer. */
+  reopened(input: ToolResult, sessionId: string): void {
     if (!this.#cutSessions.has(sessionId) || (input.tool !== "read" && !READER.test(input.command ?? ""))) return;
     this.#request("reopened", { input, session_id: sessionId }).catch((error) =>
       this.#log(`could not record reopened lines: ${String(error)}`),

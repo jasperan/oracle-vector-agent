@@ -86,6 +86,16 @@ def test_training_waits_for_enough_misses(monkeypatch, capsys):
     assert "30 misses collected so far, and training needs 200" in capsys.readouterr().out
 
 
+def test_examples_from_a_file_count_as_misses(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_config", lambda args: OracleConfig("u", "p", "h:1/s"))
+    monkeypatch.setattr(OracleConfig, "connect", lambda self: argparse.Namespace(close=lambda: None))
+    monkeypatch.setattr(learning, "misses", lambda conn: [{**example(), "held_out": True}])
+    path = tmp_path / "mine.jsonl"
+    path.write_text(json.dumps({**example(), "held_out": False}) + "\n")
+    assert cli.main(["ranker", "train", "--examples", str(path)]) == 1
+    assert "2 misses collected so far" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(("candidate", "chosen"), [(0.6, "NEW"), (0.4, "OLD")])
 def test_compare_switches_only_to_a_better_model(candidate, chosen, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("ORACLE_VECTOR_AGENT_HOME", str(tmp_path))

@@ -39,11 +39,13 @@ def write_examples(path: Path, examples: list[dict[str, Any]]) -> None:
         handle.writelines(json.dumps(example) + "\n" for example in examples)
 
 
-def train(config: OracleConfig, *, minimum: int, base: str | None) -> str | None:
+def train(
+    config: OracleConfig, *, minimum: int, base: str | None, more: list[dict[str, Any]] | None = None
+) -> str | None:
     """Return the Oracle name of a better ranker, or ``None`` when there is none."""
     conn = config.connect()
     try:
-        examples = misses(conn)
+        examples = misses(conn) + (more or [])
         held_out = [example for example in examples if example["held_out"]]
         if len(examples) < max(minimum, 1) or not held_out or len(held_out) == len(examples):
             print(

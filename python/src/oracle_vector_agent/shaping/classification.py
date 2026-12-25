@@ -48,10 +48,10 @@ _TEST_STATUS_RE = re.compile(
     re.MULTILINE,
 )
 _DIFF_RE = re.compile(r"^diff --git |^--- \S.*\n\+\+\+ \S.*\n@@ ", re.MULTILINE)
-_READER_RE = re.compile(r"^(?:do\s+|then\s+)?(?:cat|sed|nl|head|tail|bat|less|more)\b")
+_READER_RE = re.compile(r"^(?:do\s+|then\s+)?(?:command\s+)?(?:cat|sed|nl|head|tail|bat|less|more)\b")
 _SEGMENT_RE = re.compile(r"&&|\|\||[;\n]")
 # `sed -n 1,40p`, `head -40`, and `tail -n 40` say which lines they want.
-_RANGE_RE = re.compile(r"^(?:sed\s+-n\s+(['\"]?)\d+(?:,\d+)?p\1(?=\s|$)|(?:head|tail)\s+(?:-n\s*|--lines=|-)\d+\b)")
+_RANGE_RE = re.compile(r"^(?:command\s+)?(?:sed\s+-n\s+(['\"]?)\d+(?:,\d+)?p\1(?=\s|$)|(?:head|tail)\s+(?:-n\s*|--lines=|-)\d+\b)")
 _SILENT_RE = re.compile(r"^(?:(?:cd|echo|printf|for|done)\b.*)?$")
 _EXTENSION_RE = re.compile(r"\.[A-Za-z][A-Za-z0-9]*\b")
 _DECLARED_RE = re.compile(r"^\s*(?:def |class |function |export |func |fn )", re.MULTILINE)

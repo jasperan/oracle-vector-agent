@@ -322,10 +322,15 @@ test("omp: reports savings net of what the model reads back", async () => {
     assert.ok(await omp.result("bash", { command: "serve" }, log.slice(0, 3000), { details }));
     await recall(spill);
     await recall("77"); // Another tool's spill file.
+    // Opening lines of the file again says which ones were missed.
+    await omp.result("read", { path: "app.log:40-52" }, "40|abc", {
+      details: { readTarget: { path: "app.log", sel: "40-52" } },
+    });
     await omp.result("bash", { command: "cat app.log" }, log);
     const requests = readFileSync(seen, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    assert.deepEqual(requests.map((request) => request.op), ["shape", "record_recall", "shape"]);
-    const [cut, recalled, whole] = requests;
+    assert.deepEqual(requests.map((request) => request.op), ["shape", "record_recall", "reopened", "shape"]);
+    const [cut, recalled, reopened, whole] = requests;
+    assert.deepEqual([reopened.input, reopened.session_id], [{ tool: "read", text: "40|abc", path: "app.log" }, "omp-test"]);
     assert.deepEqual([cut.input.shown_chars, cut.input_price], [3000, 0.14]);
     assert.deepEqual(cut.messages.at(-1), { role: "assistant", content: "Checking ada." });
     // The engine knows its own artifact, not omp's file.

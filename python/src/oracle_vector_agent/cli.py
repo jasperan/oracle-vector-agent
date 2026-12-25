@@ -224,7 +224,10 @@ def cmd_ranker_export(args: argparse.Namespace) -> int:
 def cmd_ranker_train(args: argparse.Namespace) -> int:
     from .learning import train
 
-    model = train(_config(args), minimum=args.minimum, base=args.base)
+    more = []
+    if args.examples:
+        more = [json.loads(line) for line in Path(args.examples).expanduser().read_text(encoding="utf-8").splitlines()]
+    model = train(_config(args), minimum=args.minimum, base=args.base, more=more)
     if model is None:
         return 1
     return cmd_ranker_use(argparse.Namespace(**{**vars(args), "model": model}))
@@ -358,6 +361,7 @@ def build_parser() -> argparse.ArgumentParser:
     train = actions.add_parser("train", parents=[database], help="fine-tune the ranker on what your agents missed")
     train.add_argument("--base", help="ranker on Hugging Face to start from; default: the latest Tool Output Reranker")
     train.add_argument("--minimum", type=int, default=200, help="do not train on fewer misses than this")
+    train.add_argument("--examples", help="also learn from this JSONL file, in the format of `ranker export`")
     train.set_defaults(func=cmd_ranker_train)
     compare = actions.add_parser("compare", parents=[database], help="measure a loaded model against the current one")
     compare.add_argument("model")

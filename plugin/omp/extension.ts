@@ -85,6 +85,15 @@ function countRecall(event: ToolResultEvent, ctx: ExtensionContext): void {
   void showSavings(ctx);
 }
 
+/** Agents open a cut file again by asking `read` for a line range, which stays as it is. */
+function reopenedLines(event: ToolResultEvent, ctx: ExtensionContext): void {
+  const target = isRecord(event.details) ? event.details.readTarget : undefined;
+  if (event.toolName !== "read" || !isRecord(target) || !target.sel) return;
+  const path = stringField(target, "path");
+  if (!path || /^[\w-]+:\/\//.test(path)) return;
+  sharedWorker().reopened({ tool: "read", text: contentText(event.content), path }, ctx.sessionManager.getSessionId());
+}
+
 /** omp summarizes some test runs itself. Compare the full output it kept. */
 async function summarizedCheck(event: ToolResultEvent, ctx: ExtensionContext): Promise<string | undefined> {
   const command = stringField(event.input, "command");
@@ -186,6 +195,7 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
       event.toolName === "bash" ? await shellOutput(event, ctx) : event.toolName === "read" ? fileRead(event) : undefined;
     const others = event.content.filter((part) => part.type !== "text");
     if (!output) {
+      reopenedLines(event, ctx);
       const note = event.toolName === "bash" ? await summarizedCheck(event, ctx) : undefined;
       return note ? { content: [{ type: "text", text: `${note}\n${contentText(event.content)}` }, ...others] } : undefined;
     }
