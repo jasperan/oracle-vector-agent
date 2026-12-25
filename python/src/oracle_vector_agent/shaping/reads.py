@@ -18,39 +18,44 @@ _FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
 _NUMBERED_RE = re.compile(r"^\s*(\d+)(?:\t|→|: ?|\| ?)(.*)$")
 
 _TARGET_BODY_LINES = 60
+_PASSAGE_SHARE = 0.6
+_PASSAGE_RADIUS = 3
 
 
-def strip_line_numbers(lines: list[str]) -> tuple[list[str], int] | None:
+def strip_line_numbers(lines: list[str]) -> tuple[list[str], int | None] | None:
     """Undo ``cat -n`` style prefixes; return bare lines and the first number.
 
     Harness read tools often number their output. Those prefixes hide
-    declarations from the planner and would be printed twice.
+    declarations from the planner and would be printed twice. The number is
+    ``None`` when the numbering starts over, as it does for several files.
     """
     bare = list(lines)
-    offset: int | None = None
+    offsets: set[int] = set()
     numbered = 0
     for index, line in enumerate(lines):
         match = _NUMBERED_RE.match(line)
         if not match:
             continue
-        current = int(match.group(1)) - index
-        if offset is None:
-            offset = current
-        if current != offset:
-            return None
+        offsets.add(int(match.group(1)) - index)
         bare[index] = match.group(2)
         numbered += 1
-    if offset is None or numbered < 0.8 * len(lines):
+    if not numbered or numbered < 0.8 * len(lines):
         return None
-    return bare, offset
+    return bare, offsets.pop() if len(offsets) == 1 else None
 
 
 def _indent(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
-def outline_source(lines: list[str], query: str, budget: int) -> list[int]:
-    """Keep every declaration that fits, plus the body of the ones asked about."""
+def outline_source(
+    lines: list[str], query: str, budget: int, relevance: list[float] | None = None
+) -> list[int]:
+    """Keep every declaration that fits, plus the body of the ones asked about.
+
+    With ``relevance`` from the ranker, the passages it rates best come before
+    the declarations, in up to ``_PASSAGE_SHARE`` of the budget.
+    """
     declarations = [i for i, line in enumerate(lines) if _DECLARATION_RE.search(line)]
     if not declarations:
         return []
@@ -73,6 +78,14 @@ def outline_source(lines: list[str], query: str, budget: int) -> list[int]:
             if priorities[cursor] == 0.6 and _indent(lines[cursor]) <= _indent(lines[index]):
                 break
             priorities[cursor] = max(priorities[cursor], 0.95 - step * 0.004)
+    room = int(budget * _PASSAGE_SHARE)
+    for index in sorted(range(len(lines)), key=lambda i: -relevance[i]) if relevance else ():
+        if room <= 0:
+            break
+        for cursor in range(max(0, index - _PASSAGE_RADIUS), min(len(lines), index + _PASSAGE_RADIUS + 1)):
+            if priorities[cursor] < 0.7:
+                priorities[cursor] = 0.7
+                room -= len(lines[cursor]) + 1
     return select_evidence(
         lines,
         priorities,

@@ -4,19 +4,21 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
 import oracledb
 
+from . import workspace
 from .compaction import DEFAULT_TARGET_TOKENS
-from .oracle import OracleArtifactStore, OracleConfig, ensure_schema
+from .oracle import OracleArtifactStore, OracleConfig, OracleOnnxReranker, ensure_schema
 from .oracle.config import ENV_PREFIX, parse_price
 from .oracle.store import CLI_SESSION
 from .plugin import VectorAgent
 from .scorer import DEFAULT_ALPHA, DEFAULT_TEMPERATURE
-from .setup import cmd_doctor, cmd_setup, cmd_up
+from .setup import cmd_doctor, cmd_setup, cmd_up, load_missing_models, write_config
 from .shaping.types import ShapeInput
 from .worker import run_daemon, run_worker
 
@@ -182,7 +184,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
 def cmd_prune(args: argparse.Namespace) -> int:
     agent = open_agent(args)
     try:
-        _print_json(agent.store.prune(args.days))
+        _print_json({**agent.store.prune(args.days), "snapshots": workspace.forget_old(args.days)})
     finally:
         agent.close()
     return 0
@@ -202,6 +204,68 @@ def cmd_bench(args: argparse.Namespace) -> int:
     print(f"alpha={report['alpha']} temperature={report['temperature']} objective={report['objective']:.4f}")
     for case in report["cases"]:
         print("  " + " ".join(f"{k}={round(v, 3) if isinstance(v, float) else v}" for k, v in case.items()))
+    return 0
+
+
+def cmd_ranker_export(args: argparse.Namespace) -> int:
+    from .ranker import read_back_examples
+
+    conn = _config(args).connect()
+    try:
+        ensure_schema(conn)
+        examples = list(read_back_examples(OracleArtifactStore(conn).read_backs()))
+    finally:
+        conn.close()
+    # The file holds tool output, which can contain secrets.
+    descriptor = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.writelines(json.dumps(example) + "\n" for example in examples)
+    held_out = sum(example["held_out"] for example in examples)
+    print(f"{args.out}: {len(examples)} read-backs, {held_out} of them held out for comparisons")
+    return 0
+
+
+def cmd_ranker_compare(args: argparse.Namespace) -> int:
+    from .ranker import evaluate, is_better
+
+    examples = [json.loads(line) for line in _read_text(args.examples).split("\n") if line.strip()]
+    examples = [example for example in examples if example.get("held_out", True)][: args.limit]
+    config = _config(args)
+    current = args.reranker_model or config.reranker_model
+    conn = config.connect()
+    try:
+        results = {name: evaluate(OracleOnnxReranker(conn, model_name=name), examples) for name in (current, args.model)}
+    finally:
+        conn.close()
+    if None in results.values():
+        raise ValueError(f"{args.examples} has no example that the engine shortens")
+    print(f"  {'Model':<30}{'Examples':>9}{'Lines kept':>12}{'Found any':>11}{'Size':>7}{'Median':>10}")
+    for name, result in results.items():
+        print(
+            f"  {name:<30}{result.examples:>9}{result.recall:>12.1%}{result.hits:>11.1%}"
+            f"{result.size:>7.1%}{result.milliseconds:>7.0f} ms"
+        )
+    better = is_better(results[args.model], results[current])
+    print(f"\n{args.model} is {'better' if better else 'not better'} than {current} on these examples.")
+    if better and args.use_if_better:
+        return cmd_ranker_use(args)
+    return 0
+
+
+def cmd_ranker_use(args: argparse.Namespace) -> int:
+    config = _config(args)
+    chosen = dataclasses.replace(config, reranker_model=args.model)
+    conn = config.connect()
+    try:
+        code = load_missing_models(conn, chosen)
+    finally:
+        conn.close()
+    if code:
+        return code
+    write_config(chosen)
+    print(f"New sessions rank with {args.model}. To go back: oracle-vector-agent ranker use {config.reranker_model}")
+    if os.environ.get(f"{ENV_PREFIX}RERANKER_MODEL"):
+        print(f"{ENV_PREFIX}RERANKER_MODEL is set and still wins over this.", file=sys.stderr)
     return 0
 
 
@@ -286,13 +350,28 @@ def build_parser() -> argparse.ArgumentParser:
     prune.add_argument("--days", type=float, required=True)
     prune.set_defaults(func=cmd_prune)
 
+    ranker = sub.add_parser("ranker", help="learn from read-backs, compare ranking models, switch between them")
+    actions = ranker.add_subparsers(dest="action", required=True)
+    export = actions.add_parser("export", parents=[database], help="write the cuts agents read back, for training")
+    export.add_argument("--out", required=True)
+    export.set_defaults(func=cmd_ranker_export)
+    compare = actions.add_parser("compare", parents=[database], help="measure a loaded model against the current one")
+    compare.add_argument("model")
+    compare.add_argument("--examples", required=True, help="JSONL from training or from `ranker export`")
+    compare.add_argument("--limit", type=int, help="use only the first examples")
+    compare.add_argument("--use-if-better", action="store_true", help="switch to the model when it wins")
+    compare.set_defaults(func=cmd_ranker_compare)
+    use = actions.add_parser("use", parents=[database], help="rank with another model; loads the known ones")
+    use.add_argument("model")
+    use.set_defaults(func=cmd_ranker_use)
+
     worker = sub.add_parser("worker", parents=[agent], help="serve a harness adapter over stdio")
-    worker.set_defaults(func=run_worker, max_rerank_items=60)
+    worker.set_defaults(func=run_worker, max_rerank_items=40)
 
     daemon = sub.add_parser("daemon", parents=[agent], help="serve hook processes over a Unix socket")
     daemon.add_argument("--socket", required=True)
     daemon.add_argument("--idle", type=float, default=1800, help="seconds without requests before exit")
-    daemon.set_defaults(func=run_daemon, max_rerank_items=60)
+    daemon.set_defaults(func=run_daemon, max_rerank_items=40)
 
     bench = sub.add_parser("bench", parents=[database], help="run the shaping benchmark")
     bench.add_argument("--tune", action="store_true", help="also search alpha and temperature")

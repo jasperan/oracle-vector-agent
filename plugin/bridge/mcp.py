@@ -104,7 +104,7 @@ def serve() -> int:
                     {
                         "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "oracle-vector-agent", "version": "0.3.0"},
+                        "serverInfo": {"name": "oracle-vector-agent", "version": "0.4.0"},
                     },
                 )
             )

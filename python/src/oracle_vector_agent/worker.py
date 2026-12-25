@@ -97,6 +97,8 @@ def handle(agent: VectorAgent, request: dict[str, Any]) -> Any:
             input_price=request.get("input_price"),
         )
         return dataclasses.asdict(outcome)
+    if op == "observe":
+        return {"note": agent.observe(request["input"], session_id=session_id)}
     if op == "rank":
         return {"scores": agent.rank_items(request["items"], query=request.get("query") or "", session_id=session_id)}
     if op == "compact":

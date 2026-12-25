@@ -140,7 +140,9 @@ def describe_arguments(arguments: Any) -> str:
     return ""
 
 
-def call_context(messages: Sequence[Any], source: str, intent: str | None = None) -> CallContext:
+def call_context(
+    messages: Sequence[Any], source: str, intent: str | None = None, purpose: str | None = None
+) -> CallContext:
     """Summarize the task and the latest state around one tool call."""
     task = latest_user = said = ""
     for turn in read_conversation(messages):
@@ -150,6 +152,8 @@ def call_context(messages: Sequence[Any], source: str, intent: str | None = None
         if turn.role == "user":
             task = task or text
             latest_user = text
+            # What the agent said before belongs to an earlier request.
+            said = ""
         elif turn.role == "assistant":
             said = text
     return CallContext(
@@ -157,4 +161,5 @@ def call_context(messages: Sequence[Any], source: str, intent: str | None = None
         said=said[-1600:],
         intent=(intent or latest_user or task).strip()[:1200],
         source=source,
+        purpose=(purpose or "").strip(),
     )

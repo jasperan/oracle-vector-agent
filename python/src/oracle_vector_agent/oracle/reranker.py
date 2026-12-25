@@ -1,8 +1,8 @@
 """In-database ONNX cross-encoder reranker.
 
 The model is loaded into Oracle with ``DBMS_VECTOR.LOAD_ONNX_MODEL`` (for
-example via ``onnx2oracle load --from-huggingface cross-encoder/ms-marco-MiniLM-L-12-v2
---task reranker --name MS_MARCO_MINILM_L_12_V2``).  Scoring uses Oracle's
+example via ``onnx2oracle load --from-huggingface cross-encoder/ms-marco-MiniLM-L-6-v2
+--task reranker --name MS_MARCO_MINILM_L_6_V2``).  Scoring uses Oracle's
 ``PREDICTION(model USING :query AS DATA1, :document AS DATA2)``; documents are
 batched through ``JSON_TABLE`` so one round trip ranks a whole candidate set.
 """
@@ -14,7 +14,7 @@ from typing import Any
 
 from .config import acquire, fit_bytes
 
-DEFAULT_RERANKER_MODEL = "MS_MARCO_MINILM_L_12_V2"
+DEFAULT_RERANKER_MODEL = "MS_MARCO_MINILM_L_6_V2"
 DEFAULT_EMBEDDER_MODEL = "ALL_MINILM_L6_V2"
 # JSON_TABLE yields NULL for items wider than its VARCHAR2(4000) column.
 MAX_ITEM_BYTES = 4000

@@ -45,7 +45,7 @@ class OracleConfig:
     user: str
     password: str
     dsn: str
-    reranker_model: str = "MS_MARCO_MINILM_L_12_V2"
+    reranker_model: str = "MS_MARCO_MINILM_L_6_V2"
     embedder_model: str = "ALL_MINILM_L6_V2"
 
     def conn_string(self) -> str:

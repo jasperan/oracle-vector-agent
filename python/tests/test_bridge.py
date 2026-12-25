@@ -102,6 +102,35 @@ def test_gemini_answer_says_nothing_was_blocked(env, daemon):
     assert daemon[-1]["input"]["first_line"] == 40 and daemon[-1]["input"]["ranged"] is True
 
 
+def test_short_checks_and_the_latest_message_reach_the_engine(env, daemon, tmp_path):
+    transcript = tmp_path / "rollout.jsonl"
+    message = lambda role, text: {"type": "response_item", "payload": {"type": "message", "role": role, "content": [{"text": text}]}}  # noqa: E731
+    rows = [message("user", "fix it"), message("assistant", "Now the token test."), {"type": "event_msg", "payload": {"type": "token_count"}}]
+    transcript.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    event = {
+        "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": "3 passed in 0.1s", "cwd": "/work",
+        "tool_input": {"command": "uv run pytest -q"}, "transcript_path": str(transcript),
+    }
+    assert run(env, "hook", "codex", stdin=event).stdout
+    assert daemon[-1]["input"]["cwd"] == "/work"
+    assert daemon[-1]["messages"] == [{"role": "assistant", "content": "Now the token test."}]
+    transcript.write_text(transcript.read_text() + json.dumps(message("user", "something else")) + "\n")
+    run(env, "hook", "codex", stdin=event)
+    assert daemon[-1]["messages"] == []
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"type": "assistant", "message": {"role": "model", "parts": [{"text": "hm", "thought": True}, {"text": "Next"}]}},
+        {"type": "gemini", "content": "Next"},
+        {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Next"}]}},
+    ],
+)
+def test_transcript_rows(row):
+    assert hooks._message(row) == ("assistant", "Next")
+
+
 @pytest.mark.parametrize(
     "event",
     [

@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from . import progress, workspace
 from .compaction import DEFAULT_TARGET_TOKENS, RECENT_STEPS, CompactionPlan, apply_plan, plan_compaction
 from .conversation import call_context
 from .oracle import OracleArtifactStore, OracleConfig, OracleOnnxReranker, OracleSink, ensure_schema
@@ -106,15 +107,27 @@ class VectorAgent:
         sid = session_id or self.session_id
         call_id = input_.tool_call_id or f"call-{uuid.uuid4().hex[:12]}"
         source = input_.command or input_.path or input_.tool
-        context = call_context(messages or [], source, intent)
+        context = call_context(messages or [], source, intent, input_.purpose)
         outcome = shape_tool_result(input_, context, self.scorer, OracleSink(self.store, sid, call_id))
+        if note := self.observe(input_, session_id=sid):
+            outcome.text = f"{note}\n{outcome.text}"
+            outcome.steps.append("progress")
+            outcome.out_tokens = count_tokens(outcome.text)
         before, after = outcome.in_tokens, outcome.out_tokens
         if input_.shown_chars is not None:
             before = min(before, tokens_for(input_.shown_chars))
             after = min(after, before)
         stats = outcome.stats if input_price is None else {**outcome.stats, "input_price": input_price}
+        place = workspace.locate(input_.cwd) if outcome.artifact_ref else None
         try:
-            self.store.record_event(sid, call_id, input_.tool, source, before, after, outcome.steps, stats)
+            self.store.record_event(
+                sid, call_id, input_.tool, source, before, after, outcome.steps, stats,
+                artifact_id=parse_artifact_ref(outcome.artifact_ref)[0] if outcome.artifact_ref else None,
+                project=place.project if place else None,
+                query=context.question if outcome.artifact_ref else None,
+                kept=outcome.kept,
+                ranker=self.reranker_model,
+            )
             if self.memory is not None and self._remembered.get(sid) != context:
                 self.memory.remember_call_context(sid, context)
                 self._remembered[sid] = context
@@ -122,6 +135,18 @@ class VectorAgent:
             # Telemetry and memory must not cost the caller a finished result.
             logger.warning("could not record a shaping event", exc_info=True)
         return outcome
+
+    def observe(self, value: ShapeInput | Mapping[str, Any], *, session_id: str | None = None) -> str:
+        """Compare a check, such as a test run, with its previous run.
+
+        Returns a note for the model, or an empty string. Needs the complete
+        output, the command, and the working directory.
+        """
+        try:
+            return progress.observe(ShapeInput.parse(value), session_id or self.session_id, self.store)
+        except Exception:
+            logger.warning("could not compare a check with its last run", exc_info=True)
+            return ""
 
     def rank_items(
         self, items: list[str], *, query: str = "", session_id: str | None = None
@@ -144,7 +169,10 @@ class VectorAgent:
         """Count omitted text that the model read after all against the savings."""
         stats = {} if input_price is None else {"input_price": input_price}
         try:
-            self.store.record_event(session_id or self.session_id, None, RECALL_TOOL, ref, 0, tokens, [], stats)
+            self.store.record_event(
+                session_id or self.session_id, None, RECALL_TOOL, ref, 0, tokens, [], stats,
+                artifact_id=parse_artifact_ref(ref)[0],
+            )
         except Exception:
             logger.warning("could not record a recall", exc_info=True)
 

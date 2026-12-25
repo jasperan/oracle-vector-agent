@@ -7,6 +7,9 @@
 const session = `claude-${crypto.randomUUID()}`
 const launcher = 'exec "${ORACLE_VECTOR_AGENT_HOME:-$HOME/.oracle-vector-agent}/bin/oracle-vector-agent" "$0"'
 let prompt = ''
+// A passing test run is short, yet it is what shows that a failure is gone.
+const CHECK =
+  /(?:^|[\s;&|/(])(?:pytest|py\.test|unittest|tox|nox|vitest|jest|tsc|vue-tsc|mypy|eslint|ruff\s+check|node\s.*--test|(?:cargo|go|deno|bun|npm|pnpm|yarn|make|just)\s+(?:run\s+)?(?:test|t|check|lint|vet|build|clippy|typecheck|type-check))(?=$|[\s:;&|)-])/
 
 const command = (name) => ['sh', '-c', launcher, name]
 
@@ -16,7 +19,7 @@ function describe(e, r) {
   const base = { tool_call_id: e.tool_use_id }
   if (e.tool === 'Bash') {
     const text = r.isError ? r.text : [r.result?.stdout, r.result?.stderr].filter(Boolean).join('\n')
-    return { ...base, tool: 'bash', text, command: e.command }
+    return { ...base, tool: 'bash', text, command: e.command, purpose: e.description }
   }
   if (r.isError) return undefined
   if (e.tool === 'Read') {
@@ -32,6 +35,20 @@ function describe(e, r) {
   }
   if (e.tool === 'Grep') return { ...base, tool: 'grep', text: r.result?.content }
   return undefined
+}
+
+/** What the agent wrote since the last prompt; it names what it looks for now. */
+async function lastSaid($, agentId) {
+  try {
+    const rows = await $.session.messages(agentId ? { agentId, last: 6 } : { last: 6 })
+    for (const row of Array.isArray(rows) ? rows.reverse() : []) {
+      if (row.role === 'assistant' && row.text?.trim()) return row.text
+      if (row.role === 'user' && !row.toolResults?.length) return ''
+    }
+  } catch {
+    // Older releases cannot read the transcript; the prompt has to do.
+  }
+  return ''
 }
 
 /** Put shaped text where the tool keeps its output. */
@@ -88,10 +105,11 @@ export function register(on) {
   on('tool.call', { tool: ['Bash', 'Read', 'Grep'] }, async ($, e, next) => {
     const r = await next(e)
     const input = describe(e, r)
-    if (typeof input?.text !== 'string' || input.text.length < 800) return r
+    if (typeof input?.text !== 'string' || (input.text.length < 800 && !CHECK.test(input.command ?? ''))) return r
     try {
+      const [said, cwd] = await Promise.all([lastSaid($, e.agentId), $.session.cwd()])
       const run = await $.process.run(command('shape-json'), {
-        stdin: JSON.stringify({ input, session_id: session, intent: prompt }),
+        stdin: JSON.stringify({ input: { ...input, cwd }, session_id: session, intent: prompt, said }),
       })
       const { text } = JSON.parse(run.stdout)
       return text === null ? r : replace(e, r, text)

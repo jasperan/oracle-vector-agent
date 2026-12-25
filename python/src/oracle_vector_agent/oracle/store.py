@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 from ..text import artifact_ref
@@ -78,14 +80,24 @@ class OracleArtifactStore:
         out_tokens: int,
         steps: list[str],
         stats: dict[str, Any],
+        *,
+        artifact_id: int | None = None,
+        project: str | None = None,
+        query: str | None = None,
+        kept: list[tuple[int, int]] | None = None,
+        ranker: str | None = None,
     ) -> None:
+        """Record one result. The keyword arguments say what a cut was based
+        on, so that a read-back can later teach the ranker."""
         with acquire(self.conn) as c:
             c.cursor().execute(
                 """
                 INSERT INTO vector_agent_events
-                    (session_id, call_id, tool, source, in_tokens, out_tokens, shaped, steps, stats)
+                    (session_id, call_id, tool, source, in_tokens, out_tokens, shaped, steps, stats,
+                     artifact_id, project, query, kept, ranker)
                 VALUES
-                    (:session_id, :call_id, :tool, :source, :in_tokens, :out_tokens, :shaped, :steps, :stats)
+                    (:session_id, :call_id, :tool, :source, :in_tokens, :out_tokens, :shaped, :steps, :stats,
+                     :artifact_id, :project, :query, :kept, :ranker)
                 """,
                 session_id=fit_bytes(session_id, 200),
                 call_id=fit_bytes(call_id or "", 200),
@@ -96,8 +108,120 @@ class OracleArtifactStore:
                 shaped=int(bool(steps)),
                 steps=json.dumps(steps),
                 stats=json.dumps(stats, sort_keys=True),
+                artifact_id=artifact_id,
+                project=fit_bytes(project or "", 1000),
+                query=fit_bytes(query or "", 2000),
+                kept=json.dumps(kept) if kept else None,
+                ranker=ranker,
             )
             c.commit()
+
+    def last_run(self, worktree: str, family: str) -> tuple[dict[str, Any], datetime, str] | None:
+        """Return the state after the latest run of a check, its time, and its session."""
+        with acquire(self.conn) as c:
+            cur = c.cursor()
+            cur.execute(
+                """
+                SELECT state, SYS_EXTRACT_UTC(created_at), session_id FROM vector_agent_runs
+                WHERE worktree = :worktree AND family = :family
+                ORDER BY id DESC FETCH FIRST 1 ROW ONLY
+                """,
+                worktree=fit_bytes(worktree, 1000),
+                family=fit_bytes(family, 1000),
+            )
+            row = cur.fetchone()
+            if row is None:
+                return None
+            return json.loads(read_text(row[0])), row[1].replace(tzinfo=timezone.utc), row[2]
+
+    def save_run(self, session_id: str, worktree: str, family: str, state: dict[str, Any]) -> None:
+        """Replace the state of a check; only the latest is ever compared."""
+        place = {"worktree": fit_bytes(worktree, 1000), "family": fit_bytes(family, 1000)}
+        with acquire(self.conn) as c:
+            cur = c.cursor()
+            cur.execute("DELETE FROM vector_agent_runs WHERE worktree = :worktree AND family = :family", place)
+            cur.execute(
+                """
+                INSERT INTO vector_agent_runs (session_id, worktree, family, state)
+                VALUES (:session_id, :worktree, :family, :state)
+                """,
+                {**place, "session_id": fit_bytes(session_id, 200), "state": json.dumps(state)},
+            )
+            c.commit()
+
+    def save_fix(self, project: str, failures: list[dict[str, str]], files: list[str], diff: str) -> None:
+        with acquire(self.conn) as c:
+            c.cursor().execute(
+                """
+                INSERT INTO vector_agent_fixes (project, failures, files, diff)
+                VALUES (:project, :failures, :files, :diff)
+                """,
+                project=fit_bytes(project, 1000),
+                failures=json.dumps(failures),
+                files=json.dumps(files),
+                diff=diff,
+            )
+            c.commit()
+
+    def find_fix(self, project: str, name: str, error: str, *, any_name: bool) -> dict[str, Any] | None:
+        """Find the latest change that made this error go away, in the same
+        test if possible and in another one only with ``any_name``."""
+        with acquire(self.conn) as c:
+            cur = c.cursor()
+            cur.execute(
+                """
+                SELECT f.id, x.name, f.files, f.diff, f.created_at
+                FROM vector_agent_fixes f,
+                     JSON_TABLE(f.failures, '$[*]' COLUMNS (
+                         name VARCHAR2(4000) PATH '$.name', error VARCHAR2(4000) PATH '$.error')) x
+                WHERE f.project = :project AND x.error = :error AND (x.name = :name OR :any_name = 1)
+                ORDER BY CASE WHEN x.name = :name THEN 0 ELSE 1 END, f.id DESC
+                FETCH FIRST 1 ROW ONLY
+                """,
+                project=fit_bytes(project, 1000),
+                error=fit_bytes(error, 4000),
+                name=fit_bytes(name, 4000),
+                any_name=int(any_name),
+            )
+            row = cur.fetchone()
+            if row is None:
+                return None
+            return {
+                "id": int(row[0]),
+                "name": row[1],
+                "files": json.loads(read_text(row[2])),
+                "diff": read_text(row[3]),
+                "created_at": row[4],
+            }
+
+    def read_backs(self) -> Iterator[dict[str, Any]]:
+        """Yield every cut with a question, its text, and the ranges read back later."""
+        with acquire(self.conn) as c:
+            cur = c.cursor()
+            cur.execute(
+                """
+                SELECT e.artifact_id, e.tool, e.source, e.query, e.kept, a.text,
+                       (SELECT JSON_ARRAYAGG(r.source RETURNING CLOB) FROM vector_agent_events r
+                        WHERE r.tool = :recall AND r.artifact_id = e.artifact_id)
+                FROM vector_agent_events e JOIN vector_agent_artifacts a ON a.id = e.artifact_id
+                WHERE e.query IS NOT NULL AND e.kept IS NOT NULL AND e.session_id <> :cli
+                  AND EXISTS (SELECT 1 FROM vector_agent_events r
+                              WHERE r.tool = :recall AND r.artifact_id = e.artifact_id)
+                ORDER BY e.id
+                """,
+                recall=RECALL_TOOL,
+                cli=CLI_SESSION,
+            )
+            for artifact_id, tool, source, query, kept, text, refs in cur:
+                yield {
+                    "artifact_id": int(artifact_id),
+                    "tool": tool,
+                    "source": source,
+                    "query": query,
+                    "kept": json.loads(read_text(kept)),
+                    "text": read_text(text),
+                    "refs": json.loads(read_text(refs)),
+                }
 
     def save_compaction(
         self, session_id: str, target_tokens: int, in_tokens: int, out_tokens: int, plan: dict[str, Any]
@@ -186,7 +310,8 @@ class OracleArtifactStore:
     def prune(self, days: float) -> dict[str, int]:
         """Delete output and commands older than ``days``.
 
-        Token counts stay, so the savings in ``stats`` keep adding up.
+        Token counts stay, so the savings in ``stats`` keep adding up. Runs and
+        fixes hold error messages and code, so they go as well.
         """
         old = "WHERE created_at < SYSTIMESTAMP - NUMTODSINTERVAL(:days, 'DAY')"
         with acquire(self.conn) as c:
@@ -194,11 +319,17 @@ class OracleArtifactStore:
             cur.execute(f"DELETE FROM vector_agent_artifacts {old}", days=days)
             artifacts = cur.rowcount
             cur.execute(
-                f"UPDATE vector_agent_events SET source = NULL {old} AND source IS NOT NULL", days=days
+                f"""UPDATE vector_agent_events SET source = NULL, query = NULL {old}
+                    AND (source IS NOT NULL OR query IS NOT NULL)""",
+                days=days,
             )
             commands = cur.rowcount
+            removed = {}
+            for name in ("runs", "fixes"):
+                cur.execute(f"DELETE FROM vector_agent_{name} {old}", days=days)
+                removed[name] = cur.rowcount
             c.commit()
-        return {"artifacts": artifacts, "commands": commands}
+        return {"artifacts": artifacts, "commands": commands, **removed}
 
 
 class OracleSink:

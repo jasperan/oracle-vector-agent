@@ -28,13 +28,14 @@ from .classification import (
     STRUCTURED,
     TABLE_EXTENSIONS,
     TEST_REPORT,
+    asks_for_range,
     classify_output,
     is_json,
     read_extension,
 )
 from .reads import outline_docs, outline_source, strip_line_numbers
 from .selection import SelectionPolicy, render_selected, select_evidence
-from .signals import failure_strength, structural_prior
+from .signals import PASS_STATUS_RE, failure_strength, structural_prior, summarize_lines
 from .structured import compact_json, compact_table
 from .types import CallContext, Scorer, ShapeInput, ShapeOutcome, Sink
 
@@ -50,7 +51,9 @@ READ_PASSTHROUGH_LINES = 160
 RANGED_PASSTHROUGH_CHARS = 20_000
 TEXT_PASSTHROUGH_CHARS = 2400
 MIN_REDUCTION = 0.08
-RANKER_CANDIDATES = 60
+RANKER_CANDIDATES = 40
+# What a line inherits from the score of the line beside it.
+NEIGHBOR_SHARE = 0.85
 
 # (floor, ceiling, share of the input) in rendered characters.
 _BUDGETS = {
@@ -66,10 +69,6 @@ TEST_BUDGET_PER_FAILURE = 450
 TEST_BUDGET_MAX = 9000
 
 _ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
-_PASS_STATUS_RE = re.compile(
-    r"^\s*(?:ok\s+\S|PASS\b|--- PASS|=== (?:RUN|PAUSE|CONT)\b|[✓✔√]\s)|"
-    r"\bPASSED\b(?:\s+\[\s*\d+%\])?\s*$|^\S+::\S+ PASSED\b|\.\.\.\s*ok$|^[.s]+(?:\s*\[\s*\d+%\])?$"
-)
 _TEST_FAILURE_RE = re.compile(
     r"\bFAILED\b|^\s*FAIL\b|--- FAIL|^not ok\b|^E\s|^>\s|Traceback|\b\w*(?:Error|Exception)\b|"
     r"panicked at|^\s*[×✗✕✘●]\s|^\s*(?:Expected|Received|left|right|want|got)\b\s*[:=]"
@@ -110,11 +109,22 @@ def _passes_through(input_: ShapeInput, line_count: int) -> bool:
     extension = read_extension(input_)
     if extension is None:
         return False
-    if input_.ranged and size <= RANGED_PASSTHROUGH_CHARS:
+    if size <= RANGED_PASSTHROUGH_CHARS and asks_for_range(input_):
         return True
     if extension in OUTPUT_EXTENSIONS:
         return False
     return size <= READ_PASSTHROUGH_CHARS and line_count <= READ_PASSTHROUGH_LINES
+
+
+def line_view(lines: list[str], index: int) -> str:
+    """What the ranker reads for a line: the line, then the ones around it.
+
+    A line such as ``return None`` says little alone. The training script builds
+    its examples with this function, so a trained model sees the same form.
+    """
+    before = lines[index - 1].strip()[:100] if index else ""
+    after = lines[index + 1].strip()[:100] if index + 1 < len(lines) else ""
+    return f"{lines[index].strip()[:300]} | {before} | {after}"
 
 
 def _rank(
@@ -122,6 +132,8 @@ def _rank(
 ) -> list[float]:
     """Blend structural priorities with ranker scores for the best candidates.
 
+    A view shows the lines around its own as well, so candidates are never
+    adjacent: the same number of views then covers up to three times the lines.
     Lines the ranker did not see keep only their structural share, so an
     unscored line can never outrank one the ranker looked at and rejected.
     ``noise`` lines are not worth the ranker's time.
@@ -129,17 +141,29 @@ def _rank(
     base = structural_prior(lines, ctx.query)
     if scorer is None or not ctx.query:
         return base
-    offered = (i for i in range(len(lines)) if i not in noise and lines[i].strip())
-    candidates = sorted(offered, key=lambda i: (-base[i], i))
-    candidates = candidates[:RANKER_CANDIDATES]
-    scores = scorer.score([lines[i] for i in candidates], ctx) if candidates else None
+    offered = [i for i in range(len(lines)) if i not in noise and lines[i].strip()]
+    candidates: list[int] = []
+    covered: set[int] = set()
+    for index in sorted(offered, key=lambda i: (-base[i], i)):
+        if index not in covered:
+            candidates.append(index)
+            covered.update((index - 1, index, index + 1))
+        if len(candidates) == RANKER_CANDIDATES:
+            break
+    views = [line_view(lines, i) for i in candidates]
+    scores = scorer.score([lines[i] for i in candidates], ctx, views) if candidates else None
     if scores is None or len(scores) != len(candidates):
         return base
-    out = [0.25 * value for value in base]
+    share = [0.0] * len(lines)
+    allowed = set(offered)
     for index, score in zip(candidates, scores):
         if math.isfinite(score):
-            out[index] += 0.75 * max(0.0, min(1.0, score))
-    return out
+            score = max(0.0, min(1.0, score))
+            share[index] = score
+            for beside in (index - 1, index + 1):
+                if beside in allowed:
+                    share[beside] = max(share[beside], NEIGHBOR_SHARE * score)
+    return [0.25 * value + 0.75 * extra for value, extra in zip(base, share)]
 
 
 def _finish(
@@ -151,6 +175,7 @@ def _finish(
     *,
     original: str | None = None,
     note: str = "",
+    kept: list[tuple[int, int]] | None = None,
 ) -> ShapeOutcome:
     """Store the original and attach its reference, or return it unchanged."""
     source = input_.text if original is None else original
@@ -170,7 +195,19 @@ def _finish(
         in_tokens=count_tokens(input_.text),
         out_tokens=count_tokens(body),
         artifact_ref=ref,
+        kept=kept or [],
     )
+
+
+def _runs(selected: list[int]) -> list[tuple[int, int]]:
+    """Join sorted line indexes into 1-based ranges."""
+    runs: list[tuple[int, int]] = []
+    for index in selected:
+        if runs and runs[-1][1] == index:
+            runs[-1] = (runs[-1][0], index + 1)
+        else:
+            runs.append((index + 1, index + 1))
+    return runs
 
 
 def _finish_selection(
@@ -188,11 +225,19 @@ def _finish_selection(
         note = f" (line N above is line N{1 - first_line:+d} of it)"
     return _finish(
         input_,
-        render_selected(lines, selected, first_line=first_line, line_numbers=line_numbers),
+        render_selected(
+            lines,
+            selected,
+            first_line=first_line,
+            line_numbers=line_numbers,
+            # Source and prose mention errors without reporting any.
+            describe=summarize_lines if step in ("tests", "window") else None,
+        ),
         step,
         sink,
         {"lines_in": len(lines), "lines_out": len(selected)},
         note=note,
+        kept=_runs(selected),
     )
 
 
@@ -288,10 +333,15 @@ def shape_tool_result(
     if _passes_through(input_, len(lines)):
         return _unchanged(input_)
     first_line = input_.first_line
+    shown = lines
     if read_extension(input_) is not None:
         stripped = strip_line_numbers(lines)
         if stripped is not None:
-            lines, first_line = stripped
+            lines, number = stripped
+            # Several files: their own numbers say more than a running count.
+            if number is not None:
+                shown, first_line = lines, number
+    renumber = shown is lines
 
     kind = classify_output(input_, lines)
     if kind == STRUCTURED:
@@ -309,15 +359,16 @@ def shape_tool_result(
 
     size = len(input_.text)
     if kind == TEST_REPORT:
-        passing = {i for i, line in enumerate(lines) if _PASS_STATUS_RE.search(line)}
+        passing = {i for i, line in enumerate(lines) if PASS_STATUS_RE.search(line)}
         priorities = _rank(lines, ctx, scorer, passing)
         return _finish_selection(input_, lines, _select_tests(lines, priorities, passing), "tests", sink)
     # Rank only once the scores are needed: it is a database round trip.
     if kind == READ_SOURCE:
-        selected = outline_source(lines, ctx.query, _budget(kind, size))
+        ranked = _rank(lines, ctx, scorer) if scorer and ctx.query else None
+        selected = outline_source(lines, ctx.query, _budget(kind, size), ranked)
         if selected:
             return _finish_selection(
-                input_, lines, selected, "outline", sink, first_line=first_line, line_numbers=True
+                input_, shown, selected, "outline", sink, first_line=first_line, line_numbers=renumber
             )
     elif kind not in (READ_DOCS, SEARCH, DIFF, LOG) and size < TEXT_PASSTHROUGH_CHARS:
         return _unchanged(input_)
@@ -326,16 +377,16 @@ def shape_tool_result(
         selected = outline_docs(lines, ctx.query, priorities, _budget(kind, size))
         if selected:
             return _finish_selection(
-                input_, lines, selected, "docs", sink, first_line=first_line, line_numbers=True
+                input_, shown, selected, "docs", sink, first_line=first_line, line_numbers=renumber
             )
     return _finish_selection(
         input_,
-        lines,
+        shown,
         _select_window(kind, lines, priorities, size),
         "window",
         sink,
         first_line=first_line,
-        line_numbers=input_.tool == "read",
+        line_numbers=input_.tool == "read" and renumber,
     )
 
 

@@ -38,11 +38,16 @@ interface Output {
   spill?: string;
 }
 
+interface Shaped {
+  /** The same text in Oracle, without a line range. */
+  artifact: string;
+}
+
 // Subagents load the extension again in the same process. They share one
 // worker, so that a fan-out does not open a database connection per agent.
 let worker: VectorAgentWorker | undefined;
-// `<session>/<spill>` of every result that was shaped.
-const shapedSpills = new Set<string>();
+// Every result that was shaped, by `<session>/<spill>`.
+const shapedSpills = new Map<string, Shaped>();
 
 function sharedWorker(): VectorAgentWorker {
   worker ??= new VectorAgentWorker({ sessionId: "omp" });
@@ -62,17 +67,35 @@ async function showSavings(ctx: ExtensionContext): Promise<void> {
 
 /** omp serves its own spill files, so tell the engine what the model read back. */
 function countRecall(event: ToolResultEvent, ctx: ExtensionContext): void {
-  const source =
-    event.toolName === "bash"
-      ? stringField(event.input, "command")
-      : event.toolName === "read" && isRecord(event.details)
-        ? stringField(event.details.readTarget, "path")
-        : undefined;
+  let source: string | undefined;
+  let range: string | undefined;
+  if (event.toolName === "bash") {
+    source = stringField(event.input, "command");
+  } else if (event.toolName === "read" && isRecord(event.details)) {
+    source = stringField(event.details.readTarget, "path");
+    range = stringField(event.details.readTarget, "sel");
+  }
   const spill = source?.match(/local:\/\/(\d+)\.log/);
   const sessionId = ctx.sessionManager.getSessionId();
-  if (!spill || !shapedSpills.has(`${sessionId}/${spill[1]}`)) return;
-  sharedWorker().recordRecall(spill[0], contentText(event.content).length, sessionId, inputPrice(ctx.model));
+  const shaped = spill && shapedSpills.get(`${sessionId}/${spill[1]}`);
+  if (!shaped) return;
+  // Which lines were missed teaches the ranker, so keep a plain line range.
+  const ref = range && /^\d+-\d+$/.test(range) ? `${shaped.artifact}:${range}` : shaped.artifact;
+  sharedWorker().recordRecall(ref, contentText(event.content).length, sessionId, inputPrice(ctx.model));
   void showSavings(ctx);
+}
+
+/** omp summarizes some test runs itself. Compare the full output it kept. */
+async function summarizedCheck(event: ToolResultEvent, ctx: ExtensionContext): Promise<string | undefined> {
+  const command = stringField(event.input, "command");
+  const meta = isRecord(event.details) ? event.details.meta : undefined;
+  const minimized = isRecord(meta) ? meta.minimized : undefined;
+  if (!command || !minimized) return undefined;
+  const spill = stringField(minimized, "artifactId");
+  const file = spill && (await ctx.sessionManager.getArtifactPath(spill));
+  if (!file || (await stat(file)).size > MAX_SPILL_BYTES) return undefined;
+  const text = await readFile(file, "utf8");
+  return sharedWorker().observe({ tool: "bash", text, command, cwd: ctx.cwd }, ctx.sessionManager.getSessionId());
 }
 
 function splitNotices(lines: string[]): { body: string[]; notices: string[] } {
@@ -120,18 +143,25 @@ function fileRead(event: ToolResultEvent): Output | undefined {
   return { tool: "read", body: bare.join("\n"), header, notices };
 }
 
-/** What the session is about: the first and the latest prompt. */
-function prompts(ctx: ExtensionContext): ShapeContext {
+/** What the session is about: the first and the latest prompt, and what the agent said since. */
+function conversation(ctx: ExtensionContext): ShapeContext {
   const texts: string[] = [];
+  let said = "";
   for (const entry of ctx.sessionManager.getBranch()) {
-    if (entry.type !== "message" || entry.message.role !== "user") continue;
+    if (entry.type !== "message") continue;
+    if (entry.message.role === "assistant") said = contentText(entry.message.content).trim() || said;
+    if (entry.message.role !== "user") continue;
     // In the main session, agent-attributed messages are job reports and
     // reminders. A subagent's whole task arrives as one.
     if (ctx.agent.kind === "main" && stringField(entry.message, "attribution") === "agent") continue;
     const text = contentText(entry.message.content);
-    if (text.trim()) texts.push(text);
+    if (!text.trim()) continue;
+    texts.push(text);
+    said = "";
   }
-  return { intent: texts.at(-1), messages: texts.slice(0, 1).map((content) => ({ role: "user", content })) };
+  const messages = texts.slice(0, 1).map((content) => ({ role: "user", content }));
+  if (said) messages.push({ role: "assistant", content: said });
+  return { intent: texts.at(-1), messages };
 }
 
 export default function oracleVectorAgent(pi: ExtensionAPI): void {
@@ -154,7 +184,11 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
     countRecall(event, ctx);
     const output =
       event.toolName === "bash" ? await shellOutput(event, ctx) : event.toolName === "read" ? fileRead(event) : undefined;
-    if (!output) return undefined;
+    const others = event.content.filter((part) => part.type !== "text");
+    if (!output) {
+      const note = event.toolName === "bash" ? await summarizedCheck(event, ctx) : undefined;
+      return note ? { content: [{ type: "text", text: `${note}\n${contentText(event.content)}` }, ...others] } : undefined;
+    }
 
     const input: ToolResult = {
       tool: output.tool,
@@ -164,9 +198,21 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
       tool_call_id: event.toolCallId,
       // omp already cut what is in a spill file; claim only what is cut now.
       shown_chars: output.spill ? contentText(event.content).length : undefined,
+      // omp asks the model to say in a few words what each call is for.
+      purpose: stringField(event.input, "i"),
+      cwd: ctx.cwd,
     };
     const sessionId = ctx.sessionManager.getSessionId();
-    const outcome = await sharedWorker().shape(input, { ...prompts(ctx), sessionId, inputPrice: inputPrice(ctx.model) });
+    const outcome = await sharedWorker().shape(input, {
+      ...conversation(ctx),
+      sessionId,
+      inputPrice: inputPrice(ctx.model),
+    });
+    if (outcome && !outcome.artifact_ref && !output.spill && outcome.text.endsWith(output.body)) {
+      // Nothing was cut; the engine only put a note above the output.
+      const note = outcome.text.slice(0, outcome.text.length - output.body.length);
+      return { content: [{ type: "text", text: note + contentText(event.content) }, ...others] };
+    }
     const footer = outcome?.artifact_ref ? outcome.text.lastIndexOf(`\nFull output: ${outcome.artifact_ref}`) : -1;
     if (!outcome || footer < 0) return undefined;
     const spill = output.spill ?? (await ctx.sessionManager.saveArtifact(output.body));
@@ -179,9 +225,9 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
     ].join("\n");
     if (text.length >= contentText(event.content).length) return undefined;
 
-    shapedSpills.add(`${sessionId}/${spill}`);
+    shapedSpills.set(`${sessionId}/${spill}`, { artifact: outcome.artifact_ref!.replace(/:[^:/]*$/, "") });
     void showSavings(ctx);
-    return { content: [{ type: "text", text }, ...event.content.filter((part) => part.type !== "text")] };
+    return { content: [{ type: "text", text }, ...others] };
   });
 
   pi.registerCommand("oracle-vector-agent", {

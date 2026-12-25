@@ -7,7 +7,7 @@
   },
   "metadata": {
     "description": "Token-lean tool results for coding agents on Oracle AI Database.",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "plugins": [
     {

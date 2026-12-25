@@ -16,6 +16,7 @@ from oracle_vector_agent.oracle import OracleArtifactStore, OracleOnnxReranker
 from oracle_vector_agent.oracle.embedder import OracleOnnxEmbedder
 from oracle_vector_agent.oracle.langgraph import VectorAgentGraph, make_pre_model_hook
 from oracle_vector_agent.oracle.reranker import model_exists, model_size_bytes
+from oracle_vector_agent.oracle.schema import ensure_schema
 from oracle_vector_agent.oracle.vector import OracleVectorIndex
 from oracle_vector_agent.plugin import ShapedTool, VectorAgent
 from oracle_vector_agent.shaping.types import ShapeInput
@@ -122,6 +123,53 @@ def test_prune_deletes_only_old_rows(oracle_conn, session_id):
     assert store.stats(session_id)["saved_tokens"] == 60
 
 
+def test_an_older_schema_gains_the_new_columns(oracle_conn, session_id):
+    cursor = oracle_conn.cursor()
+    cursor.execute("ALTER TABLE vector_agent_events DROP (artifact_id, project, query, kept, ranker)")
+    cursor.execute("DROP TABLE vector_agent_fixes")
+    ensure_schema(oracle_conn)
+    ensure_schema(oracle_conn)
+    OracleArtifactStore(oracle_conn).record_event(session_id, "1", "bash", "x", 10, 5, ["window"], {}, query="why")
+    cursor.execute("SELECT query FROM vector_agent_events WHERE session_id = :s", s=session_id)
+    assert cursor.fetchall() == [("why",)]
+
+
+def test_a_check_is_compared_and_its_fix_remembered(agent, tmp_path, monkeypatch):
+    monkeypatch.setenv("ORACLE_VECTOR_AGENT_HOME", str(tmp_path / "home"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    source = repo / "auth.py"
+
+    def run(body: str, text: str):
+        source.write_text(body)
+        return agent.shape({"tool": "bash", "command": "pytest", "text": text, "cwd": str(repo)})
+
+    failing = test_output().replace("assert 200 == 401", "AssertionError: expired token was accepted by login")
+    assert "Compared" not in run("LIMIT = 0\n", failing).text
+    fixed = run("LIMIT = 60\n", "61 passed in 0.40s")
+    assert fixed.steps == ["progress"] and fixed.text.endswith("\n61 passed in 0.40s")
+    assert "1 → 0 failures" in fixed.text and "tests/test_auth.py::test_expired_token" in fixed.text
+    again = run("LIMIT = 0\n", failing)
+    assert again.steps == ["tests", "progress"]
+    assert "Seen before" in again.text and "+LIMIT = 60" in again.text
+    assert "went away after the change below" in again.text
+
+
+def test_read_backs_carry_what_the_cut_was_based_on(agent, session_id):
+    shaped = agent.shape(
+        {"tool": "bash", "command": "cat app.log", "text": log_output(), "purpose": "Finding the refresh error"},
+        messages=[{"role": "user", "content": QUERY}],
+    )
+    base = shaped.artifact_ref.rsplit(":", 1)[0]
+    agent.read_artifact(f"{base}:9-12", for_model=True)
+    artifact_id = int(base.split("//")[1].split(".")[0])
+    [found] = [row for row in agent.store.read_backs() if row["artifact_id"] == artifact_id]
+    assert found["query"] == f"Finding the refresh error {QUERY}"
+    assert found["refs"] == [f"{base}:9-12"] and found["text"] == log_output()
+    assert any(first <= 74 <= last for first, last in found["kept"])
+
+
 def test_artifact_ranges(agent, session_id):
     text = "\n".join(f"line {i}" for i in range(1, 11))
     ref = f"local://{agent.store.save_artifact(session_id, None, 'bash', text):06d}.log"
@@ -136,8 +184,8 @@ def test_artifact_ranges(agent, session_id):
 
 
 def test_reranker_prefers_relevant_text(oracle_conn):
-    assert model_exists(oracle_conn, "MS_MARCO_MINILM_L_12_V2")
-    assert model_size_bytes(oracle_conn, "MS_MARCO_MINILM_L_12_V2") > 0
+    assert model_exists(oracle_conn, "MS_MARCO_MINILM_L_6_V2")
+    assert model_size_bytes(oracle_conn, "MS_MARCO_MINILM_L_6_V2") > 0
     reranker = OracleOnnxReranker(oracle_conn)
     scores = reranker.probabilities(QUERY, ["navbar css", "test_token_refresh FAILED expected 200 got 401"])
     assert scores[1] > scores[0]

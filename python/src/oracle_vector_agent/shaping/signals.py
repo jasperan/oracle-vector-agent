@@ -5,6 +5,12 @@ import re
 
 _WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\d+")
 _CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+PASS_STATUS_RE = re.compile(
+    r"^\s*(?:ok\s+\S|PASS\b|--- PASS|=== (?:RUN|PAUSE|CONT)\b|[✓✔√]\s)|"
+    r"\bPASSED\b(?:\s+\[\s*\d+%\])?\s*$|^\S+::\S+ PASSED\b|\.\.\.\s*ok$|^[.s]+(?:\s*\[\s*\d+%\])?$"
+)
+# Rows of dots and "=== RUN" lines do not stand for one passing test each.
+_NOT_ONE_TEST_RE = re.compile(r"^\s*(?:===|[.s]+(?:\s*\[|$))")
 STOP_WORDS = {
     "a", "an", "and", "are", "as", "at", "be", "been", "but", "by", "can",
     "could", "did", "do", "does", "for", "from", "had", "has", "have", "how",
@@ -117,6 +123,23 @@ def structural_prior(lines: list[str], query: str) -> list[float]:
             score -= 0.04
         out.append(max(0.0, min(1.0, score)))
     return out
+
+
+def summarize_lines(lines: list[str]) -> str:
+    """Say what kind of lines these are, such as ``1 WARN, 71 INFO``.
+
+    Tells a reader who sees only a gap whether it is worth opening.
+    """
+    counts = dict.fromkeys(("error lines", "WARN", "INFO", "DEBUG", "TRACE", "passing"), 0)
+    for line in lines:
+        if PASS_STATUS_RE.search(line):
+            counts["passing"] += not _NOT_ONE_TEST_RE.match(line)
+        elif failure_strength(line) >= 0.75:
+            counts["error lines"] += 1
+        elif level := _LOG_LEVEL_RE.search(line):
+            name = "WARN" if level.group(0) == "WARNING" else level.group(0)
+            counts[name if name in counts else "error lines"] += 1
+    return ", ".join(f"{count} {name}" for name, count in counts.items() if count)
 
 
 def is_timestamped(line: str) -> bool:

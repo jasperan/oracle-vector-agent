@@ -36,6 +36,7 @@ _WRAPPER_TAIL = re.compile(
     r"(?:\n(?:Error|Execution Error|Exit Code|Signal|Background PIDs|Process Group PGID): [^\n]*)*(?:\n</untrusted_context>)?\Z"
 )
 INTENT_MAX_AGE = 7 * 24 * 3600
+TRANSCRIPT_TAIL_BYTES = 256 * 1024
 
 Answer = Dict[str, Any]
 
@@ -122,6 +123,51 @@ def load_intent(session_id: str) -> str:
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
+def _message(row: Any) -> Tuple[str, str]:
+    """Return the role and text of one transcript row; both may be empty."""
+    if not isinstance(row, dict):
+        return "", ""
+    for key in ("payload", "message"):
+        if isinstance(row.get(key), dict):
+            row = {"type": row.get("type"), **row[key]}
+            break
+    role = {"model": "assistant", "gemini": "assistant"}.get(
+        str(row.get("role") or row.get("type")), str(row.get("role") or row.get("type"))
+    )
+    if role not in ("user", "assistant"):
+        return "", ""
+    content = row.get("content", row.get("parts"))
+    if isinstance(content, str):
+        return role, content.strip()
+    parts = content if isinstance(content, list) else []
+    texts = [p["text"] for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str) and not p.get("thought")]
+    return role, "\n".join(texts).strip()
+
+
+def last_said(transcript: Any) -> str:
+    """What the agent wrote since the last prompt, from the harness's JSONL transcript.
+
+    It names what the agent looks for now, which the prompt often does not.
+    """
+    if not isinstance(transcript, str) or not transcript.endswith(".jsonl"):
+        return ""
+    try:
+        with open(transcript, "rb") as handle:
+            size = handle.seek(0, 2)
+            handle.seek(max(0, size - TRANSCRIPT_TAIL_BYTES))
+            rows = handle.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(rows):
+        try:
+            role, text = _message(json.loads(line))
+        except ValueError:
+            continue
+        if text:
+            return text if role == "assistant" else ""
+    return ""
+
+
 def unwrap(text: str) -> Tuple[str, str, str]:
     """Split a harness's own framing from the output: head, body, tail."""
     start = _WRAPPER_HEAD.match(text).end()  # type: ignore[union-attr]
@@ -161,6 +207,8 @@ def tool_input(event: Dict[str, Any], text: str) -> Optional[Dict[str, Any]]:
         "tool_call_id": event.get("tool_use_id"),
         "first_line": first_line,
         "ranged": ranged,
+        "purpose": arguments.get("description") if tool == "bash" else None,
+        "cwd": event.get("cwd"),
     }
 
 
@@ -175,13 +223,14 @@ def answer(harness_name: str, event: Dict[str, Any]) -> Optional[Answer]:
     if kind not in TOOL_EVENTS:
         return None
     text = harness.read_text(event)
-    if not text:
+    if text is None:
         return None
     head, body, tail = unwrap(text) if harness_name != "codex" else ("", text, "")
     described = tool_input(event, body)
     if described is None:
         return None
-    shaped = client.shape(described, session_id, load_intent(session_id), (head, tail))
+    said = last_said(event.get("transcript_path"))
+    shaped = client.shape(described, session_id, load_intent(session_id), (head, tail), said)
     return harness.answer(shaped) if shaped is not None else None
 
 

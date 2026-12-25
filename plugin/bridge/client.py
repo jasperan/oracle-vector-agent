@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -22,6 +23,14 @@ REQUEST_TIMEOUT = 20.0
 # After a failed start, give a stopped database a rest before trying again.
 RETRY_AFTER = 30.0
 MAX_SOCKET_PATH = 100
+
+
+# A passing test run is short, yet it is what shows that a failure is gone.
+CHECK = re.compile(
+    r"(?:^|[\s;&|/(])(?:pytest|py\.test|unittest|tox|nox|vitest|jest|tsc|vue-tsc|mypy|eslint|ruff\s+check|"
+    r"node\s.*--test|(?:cargo|go|deno|bun|npm|pnpm|yarn|make|just)\s+(?:run\s+)?"
+    r"(?:test|t|check|lint|vet|build|clippy|typecheck|type-check))(?=$|[\s:;&|)-])"
+)
 
 
 class Unavailable(Exception):
@@ -165,18 +174,29 @@ def request(op: str, **payload: Any) -> Any:
     return response["result"]
 
 
+def is_check(command: Any) -> bool:
+    """The command may run tests, a type check, or a linter."""
+    return isinstance(command, str) and bool(CHECK.search(command))
+
+
 def shape(
-    tool_input: Dict[str, Any], session_id: str, intent: str = "", wrapper: Tuple[str, str] = ("", "")
+    tool_input: Dict[str, Any],
+    session_id: str,
+    intent: str = "",
+    wrapper: Tuple[str, str] = ("", ""),
+    said: str = "",
 ) -> Optional[str]:
     """Return the shaped text, or ``None`` to keep the original.
 
     ``wrapper`` is text the harness put around the output; it is kept as it is.
+    ``said`` is what the agent wrote since the last prompt.
     """
     text = tool_input["text"]
     # The engine passes smaller results through; skip the round trip.
-    if len(text) < 800:
+    if len(text) < 800 and not is_check(tool_input.get("command")):
         return None
-    outcome = request("shape", input=tool_input, session_id=session_id, intent=intent)
+    messages = [{"role": "assistant", "content": said}] if said else []
+    outcome = request("shape", input=tool_input, session_id=session_id, intent=intent, messages=messages)
     if not outcome["steps"]:
         return None
     hint = ""

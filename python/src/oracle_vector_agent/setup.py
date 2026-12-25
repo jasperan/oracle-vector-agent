@@ -37,6 +37,7 @@ from .oracle.schema import TABLES, ensure_schema, existing_tables
 DB_USER = "VECTOR_AGENT"
 DB_TABLESPACE = "VECTOR_AGENT_TS"
 MODEL_PRESETS = {
+    "MS_MARCO_MINILM_L_6_V2": "ms-marco-MiniLM-L-6-v2",
     "MS_MARCO_MINILM_L_12_V2": "ms-marco-MiniLM-L-12-v2",
     "ALL_MINILM_L6_V2": "all-MiniLM-L6-v2",
 }

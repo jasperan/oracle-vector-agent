@@ -9,7 +9,7 @@ import { existsSync, readFileSync, writeFileSync, chmodSync, mkdtempSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { VectorAgentWorker, inputPrice, savingsStatus, savingsText, worthShaping } from "../shared/worker.ts";
+import { VectorAgentWorker, inputPrice, isCheck, savingsStatus, savingsText, worthShaping } from "../shared/worker.ts";
 
 const oracle = { skip: !process.env.ORACLE_VECTOR_AGENT_DSN };
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
@@ -42,6 +42,50 @@ test("small results skip the worker", () => {
   assert.equal(worthShaping("x".repeat(3999)), false);
   assert.equal(worthShaping("x".repeat(4000)), true);
   assert.equal(worthShaping("a line of forty characters is right here\n".repeat(20)), true);
+});
+
+test("checks reach the worker however short their output is", () => {
+  for (const command of ["pytest", "cd api && uv run pytest -q", "npm run test:unit", "npx tsc --noEmit", "go vet ./..."]) {
+    assert.ok(isCheck(command), command);
+    assert.ok(worthShaping("ok", command), command);
+  }
+  for (const command of ["cat pytest.out", "npm install", "git status", undefined]) assert.ok(!isCheck(command), command);
+});
+
+/** Load the Claude Code mod and run one Bash call through it. */
+async function claudeBash(command, stdout, messages) {
+  const hooks = new Map();
+  const { register } = await import("../claude/hooks/register.js");
+  register((name, matcher, hook) => hooks.set(name, hook ?? matcher));
+  const sent = [];
+  const $ = {
+    session: { cwd: async () => "/work", messages: async () => messages },
+    process: {
+      run: async (_argv, options) => {
+        sent.push(JSON.parse(options.stdin));
+        return { stdout: JSON.stringify({ text: "NOTE" }), exitCode: 0 };
+      },
+    },
+  };
+  const event = { tool: "Bash", tool_use_id: "t1", command, description: "Run the tests" };
+  const answer = await hooks.get("tool.call")($, event, async () => ({ result: { stdout, stderr: "" } }));
+  return { answer, sent };
+}
+
+test("Claude Code: sends short checks with the agent's latest message", async () => {
+  const messages = [
+    { role: "user", text: "fix it" },
+    { role: "assistant", text: "Now the token test.", toolUses: [] },
+    { role: "user", text: "", toolResults: [{}] },
+    { role: "assistant", text: "", toolUses: [{}] },
+  ];
+  const { answer, sent } = await claudeBash("pytest -q", "3 passed", messages);
+  assert.equal(answer.result.stdout, "NOTE");
+  assert.deepEqual(
+    [sent[0].said, sent[0].input.cwd, sent[0].input.purpose],
+    ["Now the token test.", "/work", "Run the tests"],
+  );
+  assert.equal((await claudeBash("echo hi", "hi", messages)).sent.length, 0);
 });
 
 test("savings are cumulative, and a new session starts with the total", () => {
@@ -212,13 +256,14 @@ async function ompSession(prompt) {
     return String(next++);
   };
   const user = (content, attribution) => ({ type: "message", message: { role: "user", content, attribution } });
+  const assistant = { type: "message", message: { role: "assistant", content: [{ type: "text", text: "Checking ada." }] } };
   const ctx = {
     hasUI: false,
     agent: { kind: "main" },
     model: { cost: { input: 0.14 } },
     sessionManager: {
       getSessionId: () => "omp-test",
-      getBranch: () => [user(prompt, "user"), user("Background job finished: button colors", "agent")],
+      getBranch: () => [user(prompt, "user"), assistant, user("Background job finished: button colors", "agent")],
       saveArtifact: save,
       getArtifactPath: async (id) => pathOf(id),
     },
@@ -268,7 +313,9 @@ test("omp: reports savings net of what the model reads back", async () => {
     const spill = await omp.save(log);
     const details = { meta: { truncation: { artifactId: spill } } };
     const recall = (id) =>
-      omp.result("read", { path: `local://${id}.log` }, "1|abc", { details: { readTarget: { path: `local://${id}.log` } } });
+      omp.result("read", { path: `local://${id}.log` }, "1|abc", {
+        details: { readTarget: { path: `local://${id}.log`, sel: "40-52" } },
+      });
     await recall(spill); // Not shaped yet, so not a recall.
     assert.ok(await omp.result("bash", { command: "serve" }, log.slice(0, 3000), { details }));
     await recall(spill);
@@ -278,11 +325,37 @@ test("omp: reports savings net of what the model reads back", async () => {
     assert.deepEqual(requests.map((request) => request.op), ["shape", "record_recall", "shape"]);
     const [cut, recalled, whole] = requests;
     assert.deepEqual([cut.input.shown_chars, cut.input_price], [3000, 0.14]);
+    assert.deepEqual(cut.messages.at(-1), { role: "assistant", content: "Checking ada." });
+    // The engine knows its own artifact, not omp's file.
+    assert.equal(recalled.ref, "local://1.log:40-52");
     assert.deepEqual([recalled.chars, recalled.session_id, recalled.input_price], [5, "omp-test", 0.14]);
     assert.equal(whole.input.shown_chars, undefined);
     omp.close();
   });
   rmSync(folder, { recursive: true, force: true });
+});
+
+test("omp: puts the comparison above output it leaves as it is", async () => {
+  const script = `
+    console.log('{"event":"ready"}');
+    process.stdin.on("data", (line) => {
+      const { id, op, input } = JSON.parse(line);
+      const note = "[Compared: 1 → 0]";
+      const result = op === "observe"
+        ? { note: input.text.includes("full run") ? note : "" }
+        : { text: note + "\\n" + input.text, steps: ["progress"], artifact_ref: null };
+      console.log(JSON.stringify({ id, ok: true, result }));
+    });`;
+  await withWorkerScript(script, async () => {
+    const omp = await ompSession("Fix the tests");
+    const short = await omp.result("bash", { command: "pytest -q" }, "3 passed in 0.1s\n\n[took 2s]");
+    assert.equal(textOf(short.content), "[Compared: 1 → 0]\n3 passed in 0.1s\n\n[took 2s]");
+    const spill = await omp.save("full run");
+    const details = { meta: { minimized: { artifactId: spill } } };
+    const condensed = await omp.result("bash", { command: "pytest" }, "3 passed", { details });
+    assert.equal(textOf(condensed.content), "[Compared: 1 → 0]\n3 passed");
+    omp.close();
+  });
 });
 
 test("omp: ranks the whole output when omp cut its middle", oracle, async () => {
@@ -295,7 +368,7 @@ test("omp: ranks the whole output when omp cut its middle", oracle, async () => 
   const details = { meta: { truncation: { artifactId: spill } } };
   const shaped = textOf((await omp.result("bash", { command: "serve" }, cut, { details })).content);
   assert.match(shaped, /ERROR token refresh failed: 401/);
-  assert.match(shaped, /lines 1-1998 omitted/);
+  assert.match(shaped, /lines 1-1997 omitted/);
   assert.equal(shaped.match(/local:\/\//g).length, 1);
   assert.ok(shaped.endsWith(`Full output: local://${spill}.log`));
   omp.close();

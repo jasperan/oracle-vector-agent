@@ -50,6 +50,9 @@ _TEST_STATUS_RE = re.compile(
 _DIFF_RE = re.compile(r"^diff --git |^--- \S.*\n\+\+\+ \S.*\n@@ ", re.MULTILINE)
 _READER_RE = re.compile(r"^(?:do\s+|then\s+)?(?:cat|sed|nl|head|tail|bat|less|more)\b")
 _SEGMENT_RE = re.compile(r"&&|\|\||[;\n]")
+# `sed -n 1,40p`, `head -40`, and `tail -n 40` say which lines they want.
+_RANGE_RE = re.compile(r"^(?:sed\s+-n\s+(['\"]?)\d+(?:,\d+)?p\1(?=\s|$)|(?:head|tail)\s+(?:-n\s*|--lines=|-)\d+\b)")
+_SILENT_RE = re.compile(r"^(?:(?:cd|echo|printf|for|done)\b.*)?$")
 _EXTENSION_RE = re.compile(r"\.[A-Za-z][A-Za-z0-9]*\b")
 _DECLARED_RE = re.compile(r"^\s*(?:def |class |function |export |func |fn )", re.MULTILINE)
 _HEADING_RE = re.compile(r"^#{1,6}\s+\S", re.MULTILINE)
@@ -87,6 +90,25 @@ def read_extension(input_: ShapeInput) -> str | None:
         known = _SOURCE_EXTENSIONS | _DOC_EXTENSIONS | TABLE_EXTENSIONS.keys()
         return next((ext for ext in found if ext in known), found[0] if found else "")
     return None
+
+
+def asks_for_range(input_: ShapeInput) -> bool:
+    """Whether the model named the lines it wants to read.
+
+    A shell command does when all it prints is ranges of source or documents.
+    Not of logs: `tail -300 app.log` is a guess at where the evidence is.
+    """
+    if input_.ranged:
+        return True
+    if read_extension(input_) not in _SOURCE_EXTENSIONS | _DOC_EXTENSIONS or input_.tool != "bash":
+        return False
+    for segment in _SEGMENT_RE.split(input_.command or ""):
+        stages = [stage.strip().removeprefix("do ").strip() for stage in segment.split("|")]
+        if len(stages) == 1 and _SILENT_RE.match(stages[0]):
+            continue
+        if not all(_READER_RE.match(stage) for stage in stages) or not any(map(_RANGE_RE.match, stages)):
+            return False
+    return True
 
 
 def _is_test_report(text: str, command: str) -> bool:

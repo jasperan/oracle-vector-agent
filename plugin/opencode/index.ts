@@ -47,6 +47,7 @@ function describe(event: Record<string, unknown>, tool: string, text: string): T
     tool_call_id: stringField(event, "id"),
     first_line: offset ?? 1,
     ranged: offset !== undefined || numberField(event.input, "limit") !== undefined,
+    purpose: stringField(event.input, "description"),
   };
 }
 

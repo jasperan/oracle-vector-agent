@@ -1,0 +1,231 @@
+"""Fine-tune the line ranker on tool output, for use inside Oracle AI Database.
+
+    cd python
+    uv run --with 'torch==2.6.0' --with 'transformers<5' training/train_ranker.py --out ~/ova-ranker
+
+Trains on the Squeez dataset (Apache-2.0): tool output from coding tasks, with
+the lines that answer a question marked. ``--read-backs`` adds examples from
+your own sessions, written by ``oracle-vector-agent ranker export``.
+
+``--out`` receives the model in the layout of a Hugging Face cache, which
+``onnx2oracle`` can load, and ``held-out.jsonl`` for ``ranker compare``.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import random
+import time
+from pathlib import Path
+
+import torch
+from huggingface_hub import hf_hub_download
+from transformers import AutoModelForSequenceClassification, AutoTokenizer, get_linear_schedule_with_warmup
+
+from oracle_vector_agent.ranker import gold_lines
+from oracle_vector_agent.shaping.reads import strip_line_numbers
+from oracle_vector_agent.shaping.shape import display_lines, line_view
+
+DATASET = "KRLabsOrg/tool-output-extraction-swebench"
+REVISION = "f7a861808a1bd40acb8c9e9ed858f5d3986568fe"
+MODEL_ID = "local/tool-output-ranker"
+TOOLS = {"read_file": "read", "grep": "grep"}
+# onnx2oracle gives the query this many tokens, two of them special.
+QUERY_TOKENS = 62
+DOCUMENT_TOKENS = 192
+SEED = 7
+
+
+def squeez(split: str) -> list[dict]:
+    """Load one split in the format of ``ranker export``."""
+    path = hf_hub_download(DATASET, f"canonical_{split}.jsonl", repo_type="dataset", revision=REVISION)
+    examples = []
+    with open(path, encoding="utf-8") as handle:
+        for row in map(json.loads, handle):
+            examples.append(
+                {
+                    "query": row["query"],
+                    "task": row["background_task"] or "",
+                    "tool": TOOLS.get(row["tool_type"], "bash"),
+                    "source": row["command"] or row["tool_type"],
+                    "text": row["tool_output"],
+                    "gold": [[span["start_line"], span["end_line"]] for span in row["gold_spans"]],
+                }
+            )
+    return examples
+
+
+def lines_of(example: dict) -> list[str]:
+    lines = display_lines(example["text"])
+    stripped = strip_line_numbers(lines) if example["tool"] == "read" else None
+    return stripped[0] if stripped else lines
+
+
+def question(example: dict) -> str:
+    """Vary the question the way agents do: a goal, a goal and a request, or a request."""
+    roll = random.random()
+    task = example.get("task") or ""
+    if not task or roll < 0.6:
+        return example["query"]
+    return f"{example['query']} {task}" if roll < 0.9 else task
+
+
+def sample(examples: list[dict]) -> list[tuple[str, str, float]]:
+    """Pick lines that answer the question, lines beside them, and lines from anywhere."""
+    pairs = []
+    for example in examples:
+        lines = lines_of(example)
+        gold = gold_lines(example)
+        # Shown lines that nobody marked as wrong are neither good nor bad examples.
+        skip = {i - 1 for first, last in example.get("kept", []) for i in range(first, last + 1)}
+        present = [i for i in range(len(lines)) if lines[i].strip()]
+        good = [i for i in present if i + 1 in gold]
+        bad = [i for i in present if i + 1 not in gold and i not in skip]
+        near = [i for i in bad if any(j + 1 in gold for j in range(i - 4, i + 5))]
+        good = random.sample(good, min(10, len(good)))
+        count = max(6, 2 * len(good))
+        chosen = random.sample(near, min(count // 3, len(near))) + random.sample(bad, min(count, len(bad)))
+        asked = question(example)
+        pairs += [(asked, line_view(lines, i), 1.0) for i in good]
+        pairs += [(asked, line_view(lines, i), 0.0) for i in chosen]
+    random.shuffle(pairs)
+    return pairs
+
+
+class Pairs:
+    """Builds ``[CLS] query [SEP] line [SEP]`` with the limits of the database model."""
+
+    def __init__(self, tokenizer, device: str):
+        self.tokenizer = tokenizer
+        self.device = device
+
+    def __call__(self, pairs: list[tuple]) -> dict[str, torch.Tensor]:
+        def ids(texts: list[str], limit: int) -> list[list[int]]:
+            found = self.tokenizer(texts, add_special_tokens=False, truncation=True, max_length=limit)
+            return found["input_ids"]
+
+        start, end = self.tokenizer.cls_token_id, self.tokenizer.sep_token_id
+        queries, documents = ids([p[0] for p in pairs], QUERY_TOKENS), ids([p[1] for p in pairs], DOCUMENT_TOKENS)
+        rows = [[start, *q, end, *d, end] for q, d in zip(queries, documents)]
+        segments = [[0] * (len(q) + 2) + [1] * (len(d) + 1) for q, d in zip(queries, documents)]
+        width = max(map(len, rows))
+
+        def tensor(values: list[list[int]]) -> torch.Tensor:
+            return torch.tensor([row + [0] * (width - len(row)) for row in values], device=self.device)
+
+        return {
+            "input_ids": tensor(rows),
+            "token_type_ids": tensor(segments),
+            "attention_mask": tensor([[1] * len(row) for row in rows]),
+        }
+
+
+@torch.no_grad()
+def recall(model, encode: Pairs, examples: list[dict], share: float = 0.1) -> float:
+    """Share of the marked lines among the best ``share`` of all lines."""
+    model.eval()
+    found = []
+    for example in examples:
+        lines = lines_of(example)
+        present = [i for i in range(len(lines)) if lines[i].strip()]
+        gold = gold_lines(example) & {i + 1 for i in present}
+        if not gold:
+            continue
+        scores: list[float] = []
+        for start in range(0, len(present), 256):
+            batch = [(example["query"], line_view(lines, i)) for i in present[start : start + 256]]
+            with torch.autocast(encode.device, enabled=encode.device == "cuda"):
+                scores += model(**encode(batch)).logits[:, 0].float().tolist()
+        best = sorted(range(len(present)), key=lambda k: -scores[k])[: max(len(gold), int(share * len(present)))]
+        found.append(len(gold & {present[k] + 1 for k in best}) / len(gold))
+    model.train()
+    return sum(found) / len(found)
+
+
+def save(model, tokenizer, out: Path) -> Path:
+    """Write the model where ``huggingface_hub`` looks for a cached download."""
+    root = out / "hub" / f"models--{MODEL_ID.replace('/', '--')}"
+    staging = root / "staging"
+    model.save_pretrained(staging)
+    tokenizer.save_pretrained(staging)
+    revision = hashlib.sha256((staging / "model.safetensors").read_bytes()).hexdigest()[:40]
+    target = root / "snapshots" / revision
+    target.parent.mkdir(exist_ok=True)
+    if not target.exists():
+        staging.rename(target)
+    (root / "refs").mkdir(exist_ok=True)
+    (root / "refs" / "main").write_text(revision)
+    return target
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--base", default="cross-encoder/ms-marco-MiniLM-L-6-v2")
+    parser.add_argument("--read-backs", type=Path, help="examples from `oracle-vector-agent ranker export`")
+    parser.add_argument("--epochs", type=int, default=3)
+    parser.add_argument("--batch", type=int, default=64)
+    parser.add_argument("--learning-rate", type=float, default=4e-5)
+    args = parser.parse_args()
+
+    random.seed(SEED)
+    torch.manual_seed(SEED)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    out = args.out.expanduser()
+    out.mkdir(parents=True, exist_ok=True)
+    train, dev, test = squeez("train"), squeez("dev"), squeez("test")
+    with open(out / "held-out.jsonl", "w", encoding="utf-8") as handle:
+        handle.writelines(json.dumps(example) + "\n" for example in test)
+    if args.read_backs:
+        own = [json.loads(line) for line in args.read_backs.read_text(encoding="utf-8").splitlines()]
+        own = [example for example in own if not example["held_out"]]
+        # A few real misses would drown among ten thousand examples.
+        train += own * max(1, min(10, len(train) // (20 * max(1, len(own)))))
+        print(f"{len(own)} examples from your sessions")
+
+    tokenizer = AutoTokenizer.from_pretrained(args.base)
+    model = AutoModelForSequenceClassification.from_pretrained(args.base).to(device)
+    encode = Pairs(tokenizer, device)
+    print(f"{args.base}: recall in the top 10% of lines, dev {recall(model, encode, dev):.3f}", flush=True)
+
+    pairs = sample(train)
+    steps = args.epochs * (len(pairs) // args.batch)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate, weight_decay=0.01)
+    schedule = get_linear_schedule_with_warmup(optimizer, steps // 20, steps)
+    scaler = torch.amp.GradScaler(device, enabled=device == "cuda")
+    loss_of = torch.nn.BCEWithLogitsLoss()
+    best = 0.0
+    started = time.time()
+    model.train()
+    for epoch in range(args.epochs):
+        for start in range(0, len(pairs) - args.batch + 1, args.batch):
+            batch = pairs[start : start + args.batch]
+            with torch.autocast(device, enabled=device == "cuda"):
+                logits = model(**encode(batch)).logits[:, 0]
+                loss = loss_of(logits, torch.tensor([pair[2] for pair in batch], device=device))
+            optimizer.zero_grad()
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            scaler.step(optimizer)
+            scaler.update()
+            schedule.step()
+        score = recall(model, encode, dev)
+        print(f"epoch {epoch + 1}: dev {score:.3f}, {time.time() - started:.0f} s", flush=True)
+        if score > best:
+            best = score
+            saved = save(model, tokenizer, out)
+        pairs = sample(train)
+    model = AutoModelForSequenceClassification.from_pretrained(saved).to(device)
+    print(f"held-out test {recall(model, encode, test):.3f}; saved {saved}")
+    print(
+        "\nLoad it next to the current model, then compare the two:\n"
+        f"  HF_HUB_OFFLINE=1 onnx2oracle load --from-huggingface {MODEL_ID} --cache-dir {out}/hub "
+        "--task reranker --name TOOL_OUTPUT_RANKER --dsn user/password@host:port/service\n"
+        f"  oracle-vector-agent ranker compare TOOL_OUTPUT_RANKER --examples {out}/held-out.jsonl --use-if-better"
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -38,7 +38,7 @@ function sessionMessages(ctx: ExtensionContext): unknown[] {
     .slice(-CONTEXT_MESSAGES);
 }
 
-function describe(event: ToolResultEvent): ToolResult {
+function describe(event: ToolResultEvent, cwd: string | undefined): ToolResult {
   const tool = TOOLS[event.toolName];
   const offset = numberField(event.input, "offset");
   return {
@@ -49,6 +49,7 @@ function describe(event: ToolResultEvent): ToolResult {
     tool_call_id: event.toolCallId,
     first_line: offset ?? 1,
     ranged: offset !== undefined || numberField(event.input, "limit") !== undefined,
+    ...(cwd ? { cwd } : {}),
   };
 }
 
@@ -107,7 +108,7 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
         return { content: [{ type: "text", text: `Cannot read ${path}: ${String(error)}` }], isError: true };
       }
     }
-    const outcome = await workerFor(ctx).shape(describe(event), {
+    const outcome = await workerFor(ctx).shape(describe(event, ctx.cwd), {
       messages: sessionMessages(ctx),
       intent: prompt,
       inputPrice: inputPrice(ctx.model),

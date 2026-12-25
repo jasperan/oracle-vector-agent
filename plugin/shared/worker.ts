@@ -19,6 +19,10 @@ export interface ToolResult {
   ranged?: boolean;
   /** What the harness would have shown the model, when it cut `text` itself. */
   shown_chars?: number;
+  /** What the agent said this one call is for. */
+  purpose?: string;
+  /** Working directory; the harness's own when it does not say. */
+  cwd?: string;
 }
 
 export interface ShapeContext {
@@ -125,9 +129,18 @@ export function savingsText({ session, total }: SavingsReport): string {
   ].join("\n");
 }
 
+// A passing test run is short, yet it is what shows that a failure is gone.
+const CHECK =
+  /(?:^|[\s;&|/(])(?:pytest|py\.test|unittest|tox|nox|vitest|jest|tsc|vue-tsc|mypy|eslint|ruff\s+check|node\s.*--test|(?:cargo|go|deno|bun|npm|pnpm|yarn|make|just)\s+(?:run\s+)?(?:test|t|check|lint|vet|build|clippy|typecheck|type-check))(?=$|[\s:;&|)-])/;
+
+/** The command may run tests, a type check, or a linter. */
+export function isCheck(command: string | undefined): boolean {
+  return command !== undefined && CHECK.test(command);
+}
+
 /** Mirrors the engine's own minimum, to skip a pointless round trip. */
-export function worthShaping(text: string): boolean {
-  if (text.length >= 4000) return true;
+export function worthShaping(text: string, command?: string): boolean {
+  if (text.length >= 4000 || isCheck(command)) return true;
   return text.length >= 800 && text.split("\n", 20).length === 20;
 }
 
@@ -298,10 +311,10 @@ export class VectorAgentWorker {
    * small, already dense, or Oracle is unavailable.
    */
   async shape(input: ToolResult, context: ShapeContext = {}): Promise<ShapeOutcome | undefined> {
-    if (!worthShaping(input.text)) return undefined;
+    if (!worthShaping(input.text, input.command)) return undefined;
     try {
       const outcome = await this.#request<ShapeOutcome>("shape", {
-        input,
+        input: { cwd: process.cwd(), ...input },
         messages: context.messages,
         intent: context.intent,
         input_price: context.inputPrice,
@@ -310,6 +323,21 @@ export class VectorAgentWorker {
       return outcome.steps.length > 0 ? outcome : undefined;
     } catch (error) {
       this.#log(`kept the original output: ${String(error)}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * Compare a check with its last run, for output that stays as it is.
+   * `undefined` when there is nothing to say.
+   */
+  async observe(input: ToolResult, sessionId = this.sessionId): Promise<string | undefined> {
+    if (!isCheck(input.command)) return undefined;
+    try {
+      const payload = { input: { cwd: process.cwd(), ...input }, session_id: sessionId };
+      return (await this.#request<{ note: string }>("observe", payload)).note || undefined;
+    } catch (error) {
+      this.#log(`could not compare a check: ${String(error)}`);
       return undefined;
     }
   }

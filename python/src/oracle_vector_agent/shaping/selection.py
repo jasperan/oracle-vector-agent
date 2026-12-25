@@ -8,6 +8,7 @@ compact.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 MAX_LINE_CHARS = 420
@@ -78,8 +79,12 @@ def render_selected(
     *,
     first_line: int = 1,
     line_numbers: bool = False,
+    describe: Callable[[list[str]], str] | None = None,
 ) -> str:
-    """Render selected lines in order, collapsing omitted runs into markers."""
+    """Render selected lines in order, collapsing omitted runs into markers.
+
+    ``describe`` adds what a run of omitted lines contained to its marker.
+    """
     rendered: list[str] = []
     cursor = 0
 
@@ -94,7 +99,8 @@ def render_selected(
             # A marker is no cheaper than the one short line it stands for.
             rendered.append(show(cursor))
         else:
-            rendered.append(marker)
+            about = describe(gap) if describe else ""
+            rendered.append(f"{marker[:-1]}: {about}]" if about else marker)
 
     def show(index: int) -> str:
         line = clip_line(lines[index])

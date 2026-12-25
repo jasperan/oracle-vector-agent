@@ -83,4 +83,5 @@ def test_call_context_reads_the_latest_request():
     )
     assert context.task == "build the importer"
     assert context.intent == "why does it time out?"
-    assert context.said == "running it"
+    # That was about the request before this one.
+    assert context.said == ""

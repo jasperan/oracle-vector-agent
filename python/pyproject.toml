@@ -1,6 +1,6 @@
 [project]
 name = "oracle-vector-agent"
-version = "0.3.0"
+version = "0.4.0"
 description = "Oracle Vector Agent: tool-output shaping, in-database ONNX reranking, and context compaction for coding agents."
 readme = "README.md"
 license = "MIT"

@@ -55,10 +55,12 @@ class BlendedScorer:
         self.usage = RankerUsage()
         self.reranker.temperature = temperature
 
-    def score(self, items: list[str], ctx: CallContext) -> list[float]:
+    def score(self, items: list[str], ctx: CallContext, views: list[str] | None = None) -> list[float]:
+        """Score items; the model reads ``views`` of them when given."""
         if not items:
             return []
-        query = (ctx.intent or ctx.task or ctx.said or ctx.source).strip()
+        shown = views or items
+        query = ctx.question.strip()
         prior = structural_prior(items, query)
         ranked = [i for i in range(len(items)) if items[i].strip()]
         if not query or not ranked:
@@ -68,7 +70,7 @@ class BlendedScorer:
         started = time.perf_counter()
         self.usage.calls += 1
         try:
-            probabilities = self.reranker.probabilities(query, [items[i] for i in ranked])
+            probabilities = self.reranker.probabilities(query, [shown[i] for i in ranked])
         except Exception as exc:
             cause = type(exc).__name__
             self.usage.failures[cause] = self.usage.failures.get(cause, 0) + 1

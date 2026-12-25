@@ -20,7 +20,10 @@ def main() -> int:
         return 0
     if command == "shape-json":
         request = json.load(sys.stdin)
-        json.dump({"text": client.shape(request["input"], request["session_id"], request["intent"])}, sys.stdout)
+        text = client.shape(
+            request["input"], request["session_id"], request["intent"], said=request.get("said") or ""
+        )
+        json.dump({"text": text}, sys.stdout)
         return 0
     if command == "expand-json":
         json.dump(mcp.read_artifact(json.load(sys.stdin)), sys.stdout)

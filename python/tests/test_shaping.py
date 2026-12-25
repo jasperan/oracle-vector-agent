@@ -155,6 +155,39 @@ def test_small_file_reads_are_verbatim(path, text):
     assert out.text == text and out.steps == []
 
 
+@pytest.mark.parametrize(
+    ("command", "whole"),
+    [
+        ("sed -n '1,120p' a.py && echo === && sed -n '1,120p' b.py", True),
+        ("cd src && cat a.py | head -120 && head -n 120 b.py", True),
+        ("for f in a.py b.py; do echo $f; sed -n 1,120p $f; done", True),
+        ("cat a.py b.py", False),
+        ("sed -n '1,120p' a.py && cat b.py", False),
+        ("sed -n '1,120p' a.py | sort", False),
+        ("tail -240 app.log", False),
+    ],
+)
+def test_ranges_asked_for_in_the_shell_are_verbatim(command, whole):
+    text = "\n".join(f"def helper_{i}(value):\n    return value * {i} + offset_{i}" for i in range(240))
+    assert (shape(text, tool="bash", command=command).steps == []) is whole
+
+
+def test_several_numbered_files_keep_their_declarations():
+    files = [
+        [f"def {name}_{i}(value):\n    total = value * {i}\n    total += {i}\n    return total\n" for i in range(12)]
+        for name in ("alpha", "beta", "gamma")
+    ]
+    text = ""
+    for number, functions in enumerate(files):
+        body = "\n".join(functions).split("\n")
+        text += f"==== {number}.py\n" + "".join(f"{i:6d}\t{line}\n" for i, line in enumerate(body, 1))
+    out = shape(text, tool="bash", command='for f in *.py; do echo "==== $f"; cat -n "$f"; done')
+    assert out.steps == ["outline"]
+    for name in ("alpha", "beta", "gamma"):
+        assert f"     1\tdef {name}_0(value):" in out.text.split("\n")
+        assert f"def {name}_11(value):" in out.text
+
+
 def test_ranged_reads_are_verbatim():
     text = "\n".join(f"def f_{i}(): return {i}" for i in range(400))
     assert shape(text, tool="read", path="big.py", ranged=True, first_line=900).steps == []
@@ -199,7 +232,7 @@ def test_ranker_rejected_lines_lose_to_ranked_ones():
     lines[120] = "the retry budget is seven attempts"
 
     class Scorer:
-        def score(self, items, ctx):
+        def score(self, items, ctx, views=None):
             return [0.99 if "retry budget" in item else 0.01 for item in items]
 
     out = shape("\n".join(lines), tool="bash", command="./notes", intent="retry budget", scorer=Scorer())
