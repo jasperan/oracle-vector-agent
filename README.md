@@ -161,7 +161,7 @@ It was fine-tuned on **[Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-o
 
 It starts from the latest version on Hugging Face, trains on your machine, and loads the result into your database. It switches only if the new ranker finds more of what you missed and is no worse on public examples. Nothing is trained unless you ask, and nothing is uploaded. [Details and how to turn it off](docs/PLUGIN-ORACLE.md#train-on-your-own-misses).
 
-Do not expect a gain yet. On 305 examples taken from real past sessions, training made the ranker no better, so it was not switched: agents often open a file again just to read on, and that says little about which lines answered the question. [What we measured](docs/PLUGIN-ORACLE.md#what-real-sessions-showed).
+Do not expect a gain yet. We tried it on real past sessions of one developer, once with the lines the agent opened again and once with 360 outputs labelled by a strong model. Neither gave a better ranker, so nothing was switched. On that work the default ranker is only slightly better than chance, far from its score on public data. [What we measured, and why](docs/PLUGIN-ORACLE.md#what-real-sessions-showed).
 
 ### LangGraph
 

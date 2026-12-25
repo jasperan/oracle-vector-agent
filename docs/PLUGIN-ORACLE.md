@@ -113,11 +113,11 @@ It is a guess, not proof: an agent can open lines again for other reasons. Colle
 
 The public examples matter: the current ranker missed your misses by definition, so almost any other ranker looks better on them.
 
-It needs 200 misses (`--minimum` changes that) and downloads about 3 GB for PyTorch the first time. With 224 misses the whole command took 13 minutes on a machine with an NVIDIA A10, most of it the comparison. It trains without a GPU too, but slower. The model is trained on your tool output, so treat it as private: nothing uploads it. `ranker use TOOL_OUTPUT_RANKER` goes back.
+It needs 200 misses (`--minimum` changes that) and downloads about 3 GB for PyTorch the first time. With 224 misses the whole command took 13 minutes on a machine with an NVIDIA A10, most of it the comparison. About 3 GB of free GPU memory is enough. It trains without a GPU too, but expect well over an hour. The model is trained on your tool output, so treat it as private: nothing uploads it. `ranker use TOOL_OUTPUT_RANKER` goes back.
 
 #### What real sessions showed
 
-We rebuilt 305 examples from past omp sessions of one developer: a file or an output that omp had shown shortened, and the lines the agent then opened. About 95% come from omp's own outlines, not from cuts by this engine. The newest quarter of the examples was held out.
+**Lines the agent opened again.** We rebuilt 305 examples from past omp sessions of one developer: a file or an output that omp had shown shortened, and the lines the agent then opened. About 95% come from omp's own outlines, not from cuts by this engine. The newest quarter of the examples was held out.
 
 | Ranker | Lines kept, 75 held-out examples | Lines kept, public examples | Size of the held-out results |
 | --- | ---: | ---: | ---: |
@@ -127,6 +127,20 @@ We rebuilt 305 examples from past omp sessions of one developer: a file or an ou
 The new ranker was rejected. The larger finding is that the default does no better than chance on these lines: it keeps about the same share of them as of the text as a whole. Given one line the agent opened and one it did not, it scores the opened one higher 49% of the time, against 89% on Squeez. The stock 6-layer ranker manages 54%. With the agent's stated reason for opening the file again as the question, the default gets 52%.
 
 So a reopened range is weak evidence of a wrong cut, at least after an outline: the agent often just reads on. Only about 20 examples were shell output or cuts by this engine, too few to say whether those teach more. This is why a new ranker has to win a held-out comparison before it is used.
+
+**Labelled outputs.** So we took 424 shell outputs and file reads from the same developer's sessions, each with the question the ranker would have seen, and Claude Opus marked the lines the agent needed. 40 outputs were labelled twice, by separate agents: they agreed on whether specific lines were needed in 37, and in the 27 where both marked lines, those overlapped at F1 0.86 (chance: 0.26). That shows consistent labels, not correct ones; no person has checked them. In 360 outputs specific lines were needed, 61 were needed almost whole, and 3 not at all. The newest 108 of the 360 were held out.
+
+| In the whole engine, 108 held-out outputs | Needed lines kept | Size |
+| --- | ---: | ---: |
+| random ranker | 20.7% | 23.8% |
+| `TOOL_OUTPUT_RANKER` | 24.3% | 23.8% |
+| trained on the other 252 | 23.8% | 23.7% |
+| perfect ranker, which knows the labels | 37.7% | 21.8% |
+
+- **The ranker is weak on this work.** It puts a needed line above another one 55% of the time; preferring longer lines does it 60% of the time. The question is part of the reason: with a clear one, written by the labeller after seeing the output, the ranker reaches 60% too.
+- **The engine limits what any ranker can do.** Even perfect scores keep 38% of the needed lines, most likely because much of the space goes to structure, such as signatures, headings, and the first and last lines. More training data alone cannot fix that.
+
+This is one developer's work, mostly on documents, scripts, and videos. The labels are not published, because they contain private tool output.
 
 ### How the default was trained
 
