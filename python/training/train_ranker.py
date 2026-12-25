@@ -3,9 +3,10 @@
     cd python
     uv run --with 'torch==2.6.0' --with 'transformers<5' training/train_ranker.py --out ~/ova-ranker
 
-Trains on the Squeez dataset (Apache-2.0): tool output from coding tasks, with
-the lines that answer a question marked. ``--read-backs`` adds examples from
-your own sessions, written by ``oracle-vector-agent ranker export``.
+Trains on two public datasets of tool output from coding agents, with the lines
+that matter marked (both Apache-2.0): Squeez, and the SWE-Pruner Pro training
+corpus. ``--read-backs`` adds examples from your own sessions, written by
+``oracle-vector-agent ranker export``.
 
 ``--out`` receives the model in the layout of a Hugging Face cache, which
 ``onnx2oracle`` can load, and ``held-out.jsonl`` for ``ranker compare``.
@@ -16,6 +17,7 @@ import argparse
 import hashlib
 import json
 import random
+import re
 import time
 from pathlib import Path
 
@@ -23,12 +25,15 @@ import torch
 from huggingface_hub import hf_hub_download
 from transformers import AutoModelForSequenceClassification, AutoTokenizer, get_linear_schedule_with_warmup
 
+from oracle_vector_agent.conversation import call_context
 from oracle_vector_agent.ranker import gold_lines
 from oracle_vector_agent.shaping.reads import strip_line_numbers
 from oracle_vector_agent.shaping.shape import display_lines, line_view
 
 DATASET = "KRLabsOrg/tool-output-extraction-swebench"
 REVISION = "f7a861808a1bd40acb8c9e9ed858f5d3986568fe"
+PRUNER_DATASET = "ayanami-kitasan/swe-pruner-pro-training-corpus"
+PRUNER_REVISION = "6bd52ba1d430eebcd6262a4147c7243cb2e8dd1b"
 MODEL_ID = "local/tool-output-ranker"
 TOOLS = {"read_file": "read", "grep": "grep"}
 # onnx2oracle gives the query this many tokens, two of them special.
@@ -37,6 +42,8 @@ DOCUMENT_TOKENS = 192
 SEED = 7
 # Enough to choose an epoch by when most examples are left out anyway.
 QUICK_DEV = 200
+# Some callers rank lines that stand alone, such as the steps of a conversation.
+ALONE = 0.1
 # A batch goes through the model in parts of this size, to fit small GPUs.
 PART = 16
 
@@ -60,6 +67,72 @@ def squeez(split: str) -> list[dict]:
     return examples
 
 
+# Squeez tests on tasks from these repositories, so nothing else may teach them.
+SWE_BENCH = re.compile(
+    r"astropy|django|matplotlib|seaborn|flask|requests|xarray|pylint|pytest|scikit-learn|sphinx|sympy", re.IGNORECASE
+)
+# What the harnesses of the corpus wrap around a task and a message.
+_TASK = re.compile(r"<issue_description>\s*(.+?)\s*</issue_description>|Task Description:\s*(.+)", re.DOTALL)
+_CALL = re.compile(r"^Tool call: \w+\(.*|<function=.*", re.DOTALL | re.MULTILINE)
+
+
+def swe_pruner(split: str) -> list[dict]:
+    """Load SWE-Pruner Pro, asking what the engine would have asked at that call.
+
+    Its authors publish no split. Tasks go to one by a hash of their name, so
+    all steps of a task stay together.
+    """
+    path = hf_hub_download(
+        PRUNER_DATASET, "training_corpus_22k.jsonl", repo_type="dataset", revision=PRUNER_REVISION
+    )
+    examples = []
+    with open(path, encoding="utf-8") as handle:
+        for row in map(json.loads, handle):
+            task_id = re.sub(r"^tw_|_(?:claude|gpt|gemini).*$", "", row["instance_id"])
+            place = int(hashlib.sha256(task_id.encode()).hexdigest(), 16) % 100
+            kept, total = row["kept_frags"] or [], row["total_lines"]
+            if ("test" if place < 5 else "dev" if place < 8 else "train") != split:
+                continue
+            # Skeletons keep the shape of a file, not an answer. When most of an
+            # output is kept, its lines hardly differ.
+            if row["_skeleton"] or total < 20 or not 0 < len(kept) <= 0.6 * total or max(kept) > total:
+                continue
+            call = row["tool_call"] or {}
+            arguments = call.get("arguments") or {}
+            source = next((str(arguments[k]) for k in ("command", "keystrokes", "file_path", "path", "pattern") if arguments.get(k)), "")
+            if split == "train" and SWE_BENCH.search(row["instance_id"]):
+                continue
+            messages = []
+            for message in row["history"]:
+                text = message.get("content")
+                if message.get("role") not in ("user", "assistant") or not isinstance(text, str):
+                    continue
+                if task := _TASK.search(text):
+                    text = task.group(1) or task.group(2)
+                if text := _CALL.sub("", text).strip():
+                    messages.append({"role": message["role"], "content": text})
+            name = call.get("name", "")
+            reads = name == "Read" or (name == "file_editor" and arguments.get("command") == "view")
+            if name == "file_editor":
+                source = str(arguments.get("path") or "")
+            asked = call_context(messages, source).question
+            # The labeller's own first sentence says what the agent wants.
+            wants = re.split(r"(?<=[.;])\s", (row["_reasoning"] or "").strip(), maxsplit=1)[0]
+            if not (asked or wants):
+                continue
+            examples.append(
+                {
+                    "query": asked or wants,
+                    "wants": wants[:240],
+                    "tool": "read" if reads else "grep" if name == "Grep" else "bash",
+                    "source": source,
+                    "text": row["tool_response"],
+                    "gold": [[line, line] for line in kept],
+                }
+            )
+    return examples
+
+
 def lines_of(example: dict) -> list[str]:
     lines = display_lines(example["text"])
     stripped = strip_line_numbers(lines) if example["tool"] == "read" else None
@@ -69,6 +142,8 @@ def lines_of(example: dict) -> list[str]:
 def question(example: dict) -> str:
     """Vary the question the way agents do: a goal, a goal and a request, or a request."""
     roll = random.random()
+    if example.get("wants"):
+        return example["query"] if roll < 0.7 else example["wants"]
     task = example.get("task") or ""
     if not task or roll < 0.6:
         return example["query"]
@@ -91,8 +166,9 @@ def sample(examples: list[dict]) -> list[tuple[str, str, float]]:
         count = max(6, 2 * len(good))
         chosen = random.sample(near, min(count // 3, len(near))) + random.sample(bad, min(count, len(bad)))
         asked = question(example)
-        pairs += [(asked, line_view(lines, i), 1.0) for i in good]
-        pairs += [(asked, line_view(lines, i), 0.0) for i in chosen]
+        for i in good + chosen:
+            view = lines[i].strip() if random.random() < ALONE else line_view(lines, i)
+            pairs.append((asked, view, float(i + 1 in gold)))
     random.shuffle(pairs)
     return pairs
 
@@ -170,7 +246,7 @@ def main() -> None:
     parser.add_argument("--revision", help="commit of --base on Hugging Face")
     parser.add_argument("--quiet", action="store_true", help="skip the final test and how to load the model")
     parser.add_argument("--read-backs", type=Path, help="examples from `oracle-vector-agent ranker export`")
-    parser.add_argument("--public", type=int, help="train on this many Squeez examples instead of all")
+    parser.add_argument("--public", type=int, help="train on this many public examples instead of all")
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--batch", type=int, default=64)
     parser.add_argument("--learning-rate", type=float, default=4e-5)
@@ -181,7 +257,9 @@ def main() -> None:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     out = args.out.expanduser()
     out.mkdir(parents=True, exist_ok=True)
-    train, dev, test = squeez("train"), squeez("dev"), squeez("test")
+    train, dev, test = (squeez(split) + swe_pruner(split) for split in ("train", "dev", "test"))
+    print(f"{len(train)} public examples to train on, {len(dev)} to choose by, {len(test)} to test on", flush=True)
+    random.Random(SEED).shuffle(test)
     with open(out / "held-out.jsonl", "w", encoding="utf-8") as handle:
         handle.writelines(json.dumps(example) + "\n" for example in test)
     if args.public:

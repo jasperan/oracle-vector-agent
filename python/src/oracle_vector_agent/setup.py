@@ -19,7 +19,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,13 +48,14 @@ class HubRanker:
 
 
 RANKER_REPO = "jasperan/tool-output-reranker"
+# The model as Oracle loads it, tokenizer included.
+RANKER_FILE = "oracle/tool-output-reranker.onnx"
 # Oracle model name -> where it comes from: Hugging Face, or a preset of onnx2oracle.
-# A retrained ranker gets a new name (TOOL_OUTPUT_RANKER_V2). Setup skips names the
-# database already has, so a changed revision alone would reach no existing user.
+# A retrained ranker gets a new name. Setup skips names the database already has,
+# so a changed revision alone would reach no existing user.
 MODEL_PRESETS: dict[str, HubRanker | str] = {
-    "TOOL_OUTPUT_RANKER": HubRanker(
-        RANKER_REPO, "ac34ae6866b55d7e96cc0b71297283e21d352159"  # v1
-    ),
+    "TOOL_OUTPUT_RANKER_V2": HubRanker(RANKER_REPO, "5931d290baa2534584bcdddab4810a7c8a48778d"),  # v2
+    "TOOL_OUTPUT_RANKER": HubRanker(RANKER_REPO, "2e08c2434ccbc43b84f577993f6900577c090fd7"),  # v1.1
     "MS_MARCO_MINILM_L_6_V2": "ms-marco-MiniLM-L-6-v2",
     "MS_MARCO_MINILM_L_12_V2": "ms-marco-MiniLM-L-12-v2",
     "ALL_MINILM_L6_V2": "all-MiniLM-L6-v2",
@@ -242,14 +242,27 @@ def _onnx2oracle_command() -> list[str]:
     ]
 
 
-def _download(ranker: HubRanker, cache: str) -> None:
-    """Fetch the pinned commit and make it the one ``onnx2oracle`` finds in ``cache``."""
-    from huggingface_hub import snapshot_download
+def _load_published_ranker(model: str, cfg: OracleConfig, ranker: HubRanker) -> None:
+    """Load a ranker that is published as an ONNX file, without converting anything."""
+    from huggingface_hub import hf_hub_download
 
-    snapshot = Path(snapshot_download(ranker.repo, revision=ranker.revision, cache_dir=cache))
-    refs = snapshot.parent.parent / "refs"
-    refs.mkdir(exist_ok=True)
-    (refs / "main").write_text(ranker.revision, encoding="utf-8")
+    path = hf_hub_download(ranker.repo, RANKER_FILE, revision=ranker.revision)
+    metadata = {
+        "function": "regression",
+        "regressionOutput": "logits",
+        "input": {"pre_text_1": ["DATA1"], "pre_text_2": ["DATA2"]},
+    }
+    conn = cfg.connect()
+    try:
+        data = conn.createlob(oracledb.DB_TYPE_BLOB)
+        data.write(Path(path).read_bytes())
+        conn.cursor().execute(
+            "BEGIN DBMS_VECTOR.LOAD_ONNX_MODEL("
+            "model_name => :name, model_data => :data, metadata => JSON(:metadata)); END;",
+            name=model, data=data, metadata=json.dumps(metadata),
+        )
+    finally:
+        conn.close()
 
 
 def _onnx2oracle_load(model: str, cfg: OracleConfig, *source: str, **env: str) -> int:
@@ -272,9 +285,8 @@ def _load_model(model: str, cfg: OracleConfig) -> int:
     source = MODEL_PRESETS[model]
     if isinstance(source, str):
         return _onnx2oracle_load(model, cfg, source)
-    with tempfile.TemporaryDirectory() as cache:
-        _download(source, cache)
-        return load_cached_ranker(model, cfg, source.repo, cache)
+    _load_published_ranker(model, cfg, source)
+    return 0
 
 
 def load_missing_models(conn: Any, cfg: OracleConfig) -> int:
@@ -287,7 +299,8 @@ def load_missing_models(conn: Any, cfg: OracleConfig) -> int:
     for model in missing:
         source = MODEL_PRESETS[model]
         origin = source if isinstance(source, str) else source.repo
-        print(f"Loading in-database ONNX model {model} ({origin}); the first export can take several minutes ...")
+        wait = "; the first export can take several minutes" if isinstance(source, str) else ""
+        print(f"Loading in-database ONNX model {model} ({origin}){wait} ...")
         code = _load_model(model, cfg)
         if code != 0:
             return code

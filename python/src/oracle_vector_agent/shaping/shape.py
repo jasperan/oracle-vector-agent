@@ -52,6 +52,10 @@ RANGED_PASSTHROUGH_CHARS = 20_000
 TEXT_PASSTHROUGH_CHARS = 2400
 MIN_REDUCTION = 0.08
 RANKER_CANDIDATES = 40
+# The ranker sees a line with this many around it, and the heading or the start
+# of the block it is in, looked for at most this far up.
+VIEW_RADIUS = 4
+PARENT_REACH = 300
 # What a line inherits from the score of the line beside it.
 NEIGHBOR_SHARE = 0.85
 
@@ -68,6 +72,7 @@ TEST_BUDGET = 1100
 TEST_BUDGET_PER_FAILURE = 450
 TEST_BUDGET_MAX = 9000
 
+_HEADING_RE = re.compile(r"\s{0,3}#{1,6}\s")
 _ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
 _TEST_FAILURE_RE = re.compile(
     r"\bFAILED\b|^\s*FAIL\b|--- FAIL|^not ok\b|^E\s|^>\s|Traceback|\b\w*(?:Error|Exception)\b|"
@@ -117,14 +122,34 @@ def _passes_through(input_: ShapeInput, line_count: int) -> bool:
 
 
 def line_view(lines: list[str], index: int) -> str:
-    """What the ranker reads for a line: the line, then the ones around it.
+    """What the ranker reads for a line: the line, where it stands, and the ones around it.
 
     A line such as ``return None`` says little alone. The training script builds
-    its examples with this function, so a trained model sees the same form.
+    its examples with this function, so a change here needs a newly trained model.
     """
-    before = lines[index - 1].strip()[:100] if index else ""
-    after = lines[index + 1].strip()[:100] if index + 1 < len(lines) else ""
-    return f"{lines[index].strip()[:300]} | {before} | {after}"
+
+    def around(part: list[str]) -> str:
+        return " ".join(line.strip()[:60] for line in part if line.strip())
+
+    first = max(0, index - VIEW_RADIUS)
+    parent = _parent(lines, index)
+    place = lines[parent].strip()[:80] if parent is not None and parent < first else ""
+    before, after = around(lines[first:index]), around(lines[index + 1 : index + 1 + VIEW_RADIUS])
+    return f"{lines[index].strip()[:300]} | {place} | {before} | {after}"
+
+
+def _parent(lines: list[str], index: int) -> int | None:
+    """The heading, or the less indented line, that a line stands under."""
+    own = _indent(lines[index])
+    for above in range(index - 1, max(-1, index - 1 - PARENT_REACH), -1):
+        line = lines[above]
+        if line.strip() and (_HEADING_RE.match(line) or _indent(line) < own):
+            return above
+    return None
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
 
 
 def _rank(

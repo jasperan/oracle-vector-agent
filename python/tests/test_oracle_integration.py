@@ -184,8 +184,8 @@ def test_artifact_ranges(agent, session_id):
 
 
 def test_reranker_prefers_relevant_text(oracle_conn):
-    assert model_exists(oracle_conn, "TOOL_OUTPUT_RANKER")
-    assert model_size_bytes(oracle_conn, "TOOL_OUTPUT_RANKER") > 0
+    assert model_exists(oracle_conn, "TOOL_OUTPUT_RANKER_V2")
+    assert model_size_bytes(oracle_conn, "TOOL_OUTPUT_RANKER_V2") > 0
     reranker = OracleOnnxReranker(oracle_conn)
     scores = reranker.probabilities(QUERY, ["navbar css", "test_token_refresh FAILED expected 200 got 401"])
     assert scores[1] > scores[0]

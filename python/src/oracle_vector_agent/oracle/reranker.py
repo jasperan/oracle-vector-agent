@@ -1,8 +1,6 @@
 """In-database ONNX cross-encoder reranker.
 
-The model is loaded into Oracle with ``DBMS_VECTOR.LOAD_ONNX_MODEL`` (for
-example via ``onnx2oracle load --from-huggingface jasperan/tool-output-reranker
---task reranker --name TOOL_OUTPUT_RANKER``).  Scoring uses Oracle's
+Setup loads the model into Oracle with ``DBMS_VECTOR.LOAD_ONNX_MODEL``. Scoring uses Oracle's
 ``PREDICTION(model USING :query AS DATA1, :document AS DATA2)``; documents are
 batched through ``JSON_TABLE`` so one round trip ranks a whole candidate set.
 """
@@ -14,7 +12,7 @@ from typing import Any
 
 from .config import acquire, fit_bytes
 
-DEFAULT_RERANKER_MODEL = "TOOL_OUTPUT_RANKER"
+DEFAULT_RERANKER_MODEL = "TOOL_OUTPUT_RANKER_V2"
 DEFAULT_EMBEDDER_MODEL = "ALL_MINILM_L6_V2"
 # JSON_TABLE yields NULL for items wider than its VARCHAR2(4000) column.
 MAX_ITEM_BYTES = 4000
