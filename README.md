@@ -153,13 +153,15 @@ The default ranker is **[jasperan/tool-output-reranker](https://huggingface.co/j
 
 It was fine-tuned on **[Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench)**, an outstanding open dataset by Ádám Kovács and KR Labs. They ran real tool calls on real repositories, marked the lines that answer each question, checked the test set by hand, and gave it all away under Apache-2.0. Without it there would be nothing to train or measure this ranker on. Read [their paper](https://arxiv.org/abs/2604.04979), try [their own models](https://github.com/KRLabsOrg/squeez), and [cite them](#credits) if you build on this.
 
-**It can learn from your work, too.** When your agent opens a file again to see lines that were cut, that was a wrong cut, and it is noted in your database. This is on by default. Once there are 200 of them, one command trains a better ranker for you:
+**It can learn from your work, too.** When your agent opens a file again to see lines that were cut, that may have been a wrong cut, and it is noted in your database. This is on by default. Once there are 200 of them, one command trains a new ranker on them:
 
 ```bash
 ~/.oracle-vector-agent/bin/oracle-vector-agent ranker train
 ```
 
 It starts from the latest version on Hugging Face, trains on your machine, and loads the result into your database. It switches only if the new ranker finds more of what you missed and is no worse on public examples. Nothing is trained unless you ask, and nothing is uploaded. [Details and how to turn it off](docs/PLUGIN-ORACLE.md#train-on-your-own-misses).
+
+Do not expect a gain yet. On 305 examples taken from real past sessions, training made the ranker no better, so it was not switched: agents often open a file again just to read on, and that says little about which lines answered the question. [What we measured](docs/PLUGIN-ORACLE.md#what-real-sessions-showed).
 
 ### LangGraph
 

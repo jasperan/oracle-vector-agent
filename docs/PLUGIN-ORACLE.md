@@ -104,7 +104,7 @@ Quality was computed outside the database with the same weights; `ranker compare
 
 It is a guess, not proof: an agent can open lines again for other reasons. Collection is on by default and stays in your database. `ORACLE_VECTOR_AGENT_LEARN=0` turns it off, and `prune` deletes what is there. Misses are recognized while the agent's session runs; output from before version 0.4 has none.
 
-**Training.** `oracle-vector-agent ranker train`, when you ask for it:
+**Training.** `oracle-vector-agent ranker train`, when you ask for it (`--examples FILE` adds your own examples, in the format of `ranker export`):
 
 1. takes the misses, and sets every fifth aside for the test;
 2. downloads the latest [`jasperan/tool-output-reranker`](https://huggingface.co/jasperan/tool-output-reranker) and trains it on your misses, mixed with 1,500 examples of [Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench) so that it does not forget them;
@@ -114,6 +114,19 @@ It is a guess, not proof: an agent can open lines again for other reasons. Colle
 The public examples matter: the current ranker missed your misses by definition, so almost any other ranker looks better on them.
 
 It needs 200 misses (`--minimum` changes that) and downloads about 3 GB for PyTorch the first time. With 224 misses the whole command took 13 minutes on a machine with an NVIDIA A10, most of it the comparison. It trains without a GPU too, but slower. The model is trained on your tool output, so treat it as private: nothing uploads it. `ranker use TOOL_OUTPUT_RANKER` goes back.
+
+#### What real sessions showed
+
+We rebuilt 305 examples from past omp sessions of one developer: a file or an output that omp had shown shortened, and the lines the agent then opened. About 95% come from omp's own outlines, not from cuts by this engine. The newest quarter of the examples was held out.
+
+| Ranker | Lines kept, 75 held-out examples | Lines kept, public examples | Size of the held-out results |
+| --- | ---: | ---: | ---: |
+| `TOOL_OUTPUT_RANKER` | 17.9% | 62.7% | 16.1% |
+| trained on 226 of them | 16.7% | 62.8% | 16.1% |
+
+The new ranker was rejected. The larger finding is that the default does no better than chance on these lines: it keeps about the same share of them as of the text as a whole. Given one line the agent opened and one it did not, it scores the opened one higher 49% of the time, against 89% on Squeez. The stock 6-layer ranker manages 54%. With the agent's stated reason for opening the file again as the question, the default gets 52%.
+
+So a reopened range is weak evidence of a wrong cut, at least after an outline: the agent often just reads on. Only about 20 examples were shell output or cuts by this engine, too few to say whether those teach more. This is why a new ranker has to win a held-out comparison before it is used.
 
 ### How the default was trained
 
