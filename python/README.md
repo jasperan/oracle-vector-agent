@@ -23,6 +23,8 @@ result = agent.shape(
 result.text                           # what the model should see
 result.artifact_ref                   # "local://000101.log:1-86", or None if unchanged
 
+agent.observe({"tool": "bash", "command": "pytest tests/", "text": raw_output, "cwd": "/my/project"})
+                                      # "" or a note: what changed since the last run, known fixes
 agent.read_artifact("local://000101.log:9-80")["text"]
 agent.rank_items(lines, query="fix the failing token refresh test")
 compacted, plan = agent.compact(conversation, target_tokens=64_000)
@@ -32,6 +34,8 @@ agent.close()
 ```
 
 Two optional arguments make the savings exact: `shape(..., input_price=3.0)` records your model's price in USD per million input tokens, and `read_artifact(..., for_model=True)` subtracts what the model reads back.
+
+Two more fields help the ranker: `purpose` in the first argument says what this call is for, and the last assistant message in `messages` says what the agent is after. `observe` needs a Git repository and the complete output.
 
 `shape` raises when the original cannot be stored. Keep the original result in that case, or let `ShapedTool` do it:
 
@@ -63,3 +67,5 @@ ORACLE_VECTOR_AGENT_TEST_ORACLE_DSN='user/password@host:port/service' .venv/bin/
 ```
 
 `bench --tune` also searches the ranker's calibration.
+
+`training/train_ranker.py` fine-tunes the ranking model; see [Train your own](../docs/PLUGIN-ORACLE.md#train-your-own).

@@ -54,6 +54,21 @@ Without `-- <command>`, `oracle-vector-agent mcp` serves `read_artifact` alone.
 - **Crush** has a `PreToolUse` hook but nothing that runs after a tool. Rewriting its shell commands to pipe through the engine would change what its permission rules see, so built-in tools are left alone and only MCP servers are proxied.
 - **Windows:** pi, omp, OpenCode, and Cline run natively. The others use a Unix socket; run them in WSL.
 
+### What each agent tells the ranker
+
+The ranker does better when it knows what the agent is doing, not only what you asked for. Test, build, and lint results are also compared with the run before, which needs the working directory.
+
+| Agent | Your request | The agent's last message | Working directory |
+| --- | --- | --- | --- |
+| Claude Code, pi, omp | yes | yes | of the session |
+| OpenCode, Cline | yes | yes | of the process |
+| Codex CLI, Gemini CLI, Qwen Code | yes | from the transcript | from the hook event |
+| MCP proxy | no | no | none, so no comparison |
+
+- **Gemini CLI and Qwen Code:** reading the last message from the transcript follows their documented formats and was not tested with the real binaries. If it fails, ranking uses your request alone.
+- **Qwen Code:** output of failing commands cannot be replaced, so there is no comparison either.
+- **omp:** its own test summaries stay as they are, with the comparison above them.
+
 ## How the adapters run
 
 - **pi, omp, OpenCode, Cline** start one Python worker per process and talk to it over stdin and stdout ([`plugin/shared/worker.ts`](../plugin/shared/worker.ts)).
@@ -70,7 +85,7 @@ Every adapter fails open. If the database is down, the worker crashes, or a requ
 | `ORACLE_VECTOR_AGENT_DSN` | `user/password@host:port/service` |
 | `ORACLE_VECTOR_AGENT_USER`, `_PASSWORD`, `_HOST_DSN` | the same, in parts |
 | `ORACLE_VECTOR_AGENT_RERANKER_MODEL` | another cross-encoder loaded in the schema |
-| `ORACLE_VECTOR_AGENT_MAX_RERANK_ITEMS` | lines ranked per result (default 60; Cline 24) |
+| `ORACLE_VECTOR_AGENT_MAX_RERANK_ITEMS` | lines ranked per result (default 40; Cline 24) |
 | `ORACLE_VECTOR_AGENT_ALPHA`, `_TEMPERATURE` | ranker weight and calibration |
 | `ORACLE_VECTOR_AGENT_FULL_STACK=1` | also use `OracleVS` recall and Oracle Agent Memory |
 | `ORACLE_VECTOR_AGENT_HOME`, `_CONFIG` | other locations for the home directory and config file |
