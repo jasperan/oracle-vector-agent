@@ -60,7 +60,7 @@ To see what changed, `workspace.py` keeps snapshots of the working tree in a pri
 | Table | Holds |
 | --- | --- |
 | `VECTOR_AGENT_ARTIFACTS` | original tool output as a `CLOB`, behind `local://` references |
-| `VECTOR_AGENT_EVENTS` | tokens before and after, tool, command, project, question, shown lines, and ranker of each call; lines the model read back |
+| `VECTOR_AGENT_EVENTS` | tokens before and after, tool, command, project, question, shown lines, and ranker of each call; omitted lines the model read back or opened again |
 | `VECTOR_AGENT_RUNS` | failures of the last run of each check, per checkout |
 | `VECTOR_AGENT_FIXES` | code changes that made a failure go away, per project |
 | `VECTOR_AGENT_COMPACTIONS` | token counts and a summary of each compaction |
@@ -71,11 +71,12 @@ Optional parts create their own tables the first time you use them: `OracleVS` (
 
 ## Models
 
-Loaded with [`onnx2oracle`](https://github.com/jasperan/onnx2oracle), which needs a WordPiece tokenizer.
+`TOOL_OUTPUT_RANKER` comes from Hugging Face at a fixed commit, so a new upload changes no existing setup. Loaded with [`onnx2oracle`](https://github.com/jasperan/onnx2oracle), which needs a WordPiece tokenizer.
 
 | Name in Oracle | Source | Task | Size | License |
 | --- | --- | --- | ---: | --- |
-| `MS_MARCO_MINILM_L_6_V2` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | ranking (default) | 91 MB | Apache-2.0 |
+| `TOOL_OUTPUT_RANKER` | [`jasperan/tool-output-reranker`](https://huggingface.co/jasperan/tool-output-reranker) | ranking (default) | 91 MB | Apache-2.0 |
+| `MS_MARCO_MINILM_L_6_V2` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | ranking (optional; base of the default) | 91 MB | Apache-2.0 |
 | `MS_MARCO_MINILM_L_12_V2` | `cross-encoder/ms-marco-MiniLM-L-12-v2` | ranking (optional; default before 0.4) | 134.3 MB | Apache-2.0 |
 | `ALL_MINILM_L6_V2` | `sentence-transformers/all-MiniLM-L6-v2` | embeddings, 384 dimensions | 90.7 MB | Apache-2.0 |
 | `MS_MARCO_ELECTRA_BASE` | `cross-encoder/ms-marco-electra-base` | ranking (optional) | 438.8 MB | Apache-2.0 |
@@ -88,25 +89,42 @@ Measured on the 464 examples of the [Squeez](https://huggingface.co/datasets/KRL
 | --- | ---: | ---: | ---: | ---: |
 | 0.3, `MS_MARCO_MINILM_L_12_V2` | 48.5% | 73.4% | 19.4% | 1,477 ms |
 | 0.4, `MS_MARCO_MINILM_L_12_V2` | 52.1% | 78.2% | 20.4% | 1,360 ms |
-| 0.4, `MS_MARCO_MINILM_L_6_V2` (default) | 53.6% | 79.3% | 20.7% | 894 ms |
-| 0.4, fine-tuned (below) | **60.0%** | **84.1%** | 21.0% | **883 ms** |
+| 0.4, `MS_MARCO_MINILM_L_6_V2` | 53.6% | 79.3% | 20.7% | 894 ms |
+| 0.4, `TOOL_OUTPUT_RANKER` (default) | **60.0%** | **84.1%** | 21.0% | **883 ms** |
 
-Quality was computed outside the database with the same weights. Ranking time is the median of 12 long results in the database, on a busy machine. Whole-file source reads now need the ranker too, which 0.3 did not use for them; that adds about a second on long files.
+Quality was computed outside the database with the same weights; `ranker compare` inside it gave 53.8% for `MS_MARCO_MINILM_L_12_V2` and 62.4% for `TOOL_OUTPUT_RANKER`. Ranking time is the median of 12 long results in the database, on a busy machine. Whole-file source reads now need the ranker too, which 0.3 did not use for them; that adds about a second on long files.
 
-### Train your own
+### Train on your own misses
 
-Two sources of examples: the public dataset above, and your own sessions. Every time an agent reads omitted lines back, that shows a wrong cut, and `ranker export` writes those cuts out.
+**What is collected.** Every cut is stored with its question and the lines that were shown. When the agent then reads the same file and gets lines that had been omitted, those lines are a miss. `misses.py` finds them by comparing the text, so it does not matter which command the agent used. It leaves out:
+
+- more than 60 lines at once: that is browsing;
+- places that changed since the cut: the agent is looking at its own edit;
+- lines that occur more than once, such as repeated log messages, unless a unique one is next to them.
+
+It is a guess, not proof: an agent can open lines again for other reasons. Collection is on by default and stays in your database. `ORACLE_VECTOR_AGENT_LEARN=0` turns it off, and `prune` deletes what is there. Misses are recognized while the agent's session runs; output from before version 0.4 has none.
+
+**Training.** `oracle-vector-agent ranker train`, when you ask for it:
+
+1. takes the misses, and sets every fifth aside for the test;
+2. downloads the latest [`jasperan/tool-output-reranker`](https://huggingface.co/jasperan/tool-output-reranker) and trains it on your misses, mixed with 1,500 examples of [Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench) so that it does not forget them;
+3. loads the result next to the current ranker, under its own name;
+4. compares the two inside Oracle, and switches only if the new one finds more of the misses that were set aside, is no worse on public examples, and does not show over 5% more. Otherwise it removes the new one.
+
+The public examples matter: the current ranker missed your misses by definition, so almost any other ranker looks better on them.
+
+It needs 200 misses (`--minimum` changes that) and downloads about 3 GB for PyTorch the first time. With 224 misses the whole command took 13 minutes on a machine with an NVIDIA A10, most of it the comparison. It trains without a GPU too, but slower. The model is trained on your tool output, so treat it as private: nothing uploads it. `ranker use TOOL_OUTPUT_RANKER` goes back.
+
+### How the default was trained
+
+On the 10,508 training examples of Squeez, which is what made this ranker possible, in 19 minutes on one NVIDIA A10:
 
 ```bash
 cd python
-oracle-vector-agent ranker export --out read-backs.jsonl
-uv run --with 'torch==2.6.0' --with 'transformers<5' training/train_ranker.py \
-  --out ~/ova-ranker --read-backs read-backs.jsonl
+uv run --with 'torch==2.6.0' --with 'transformers<5' training/train_ranker.py --out ~/ova-ranker
 ```
 
-The script prints the commands that load the model into Oracle and compare it. `ranker compare --use-if-better` runs both models on held-out examples inside the database, and switches only when the new one keeps more of the right lines and results grow by at most 5%. `ranker use <model>` switches back.
-
-Training took 19 minutes on one NVIDIA A10. The weights are not part of this repository.
+To release a new version: upload it to the Hugging Face repository with a new tag, then add it to `MODEL_PRESETS` in `setup.py` under a **new** Oracle name, such as `TOOL_OUTPUT_RANKER_V2`, with the commit of the upload. Setup skips names a database already has. The model card is `python/training/MODEL_CARD.md`.
 
 ### How ranking runs
 

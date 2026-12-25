@@ -124,6 +124,8 @@ Every line starts out cut and has to earn its place. The same line can stay for 
 
 ![The same 160-line log under three questions. The backup line stays only when you ask about the backup, the checkout line only when you ask about the checkout, and the email line only when you ask about the email. The error line and the last two lines always stay.](docs/diagrams/same-log-three-questions.png)
 
+<sub>Both pictures use the stock 6-layer model. The default ranker keeps the same answers, and 7 to 8 more lines for the checkout and email questions.</sub>
+
 Three quarters of the score come from a cross-encoder, an ONNX model that runs inside the database, and one quarter from simple text matching: words shared with the request, and words like `error`. The model reads each line together with its neighbors, and compares it with what the agent is doing right now as well as with your request. Nothing is embedded, and no text goes to an outside service.
 
 The pictures show a log. Other output has its own idea of what earns a place:
@@ -147,7 +149,17 @@ When a failure goes away, the code change that came before it is stored as its f
 
 ### A ranker that learns
 
-Every time an agent reads omitted lines back, that shows a wrong cut. You can train the ranking model on those, together with a public set of coding tasks, and load it into Oracle. It replaces the current model only if it keeps more of the right lines on examples it has not seen. [How to train it](docs/PLUGIN-ORACLE.md#train-your-own).
+The default ranker is **[jasperan/tool-output-reranker](https://huggingface.co/jasperan/tool-output-reranker)**, a small cross-encoder fine-tuned for exactly this job: picking the lines of a tool result that answer a question. Setup downloads it from Hugging Face at a fixed version and loads it into your database.
+
+It was fine-tuned on **[Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench)**, an outstanding open dataset by Ádám Kovács and KR Labs. They ran real tool calls on real repositories, marked the lines that answer each question, checked the test set by hand, and gave it all away under Apache-2.0. Without it there would be nothing to train or measure this ranker on. Read [their paper](https://arxiv.org/abs/2604.04979), try [their own models](https://github.com/KRLabsOrg/squeez), and [cite them](#credits) if you build on this.
+
+**It can learn from your work, too.** When your agent opens a file again to see lines that were cut, that was a wrong cut, and it is noted in your database. This is on by default. Once there are 200 of them, one command trains a better ranker for you:
+
+```bash
+~/.oracle-vector-agent/bin/oracle-vector-agent ranker train
+```
+
+It starts from the latest version on Hugging Face, trains on your machine, and loads the result into your database. It switches only if the new ranker finds more of what you missed and is no worse on public examples. Nothing is trained unless you ask, and nothing is uploaded. [Details and how to turn it off](docs/PLUGIN-ORACLE.md#train-on-your-own-misses).
 
 ### LangGraph
 
@@ -195,15 +207,14 @@ The extra steps come from source code: the agent gets a shortened file and reads
 
 ### Which lines the ranker keeps
 
-On 464 results from coding tasks where the lines that matter are marked:
+On about 460 results from the test set of [Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench), where the lines that matter are marked. Ranked inside Oracle AI Database:
 
-| Version and ranker | Marked lines kept | Size after | Ranking time |
+| Ranker | Marked lines kept | Size after | Median time |
 | --- | ---: | ---: | ---: |
-| 0.3, 12-layer model | 48.5% | 19.4% | 1.48 s |
-| 0.4, 6-layer model (default) | 53.6% | 20.7% | 0.89 s |
-| 0.4, 6-layer model, fine-tuned | **60.0%** | 21.0% | **0.88 s** |
+| Stock 12-layer model (default in 0.3) | 53.8% | 20.4% | 1.62 s |
+| [Tool Output Reranker](https://huggingface.co/jasperan/tool-output-reranker) (default) | **62.4%** | 21.0% | **0.77 s** |
 
-The examples come from [Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench). The fine-tuned model was trained on other examples of the same set. Its weights are not included; [train it](docs/PLUGIN-ORACLE.md#train-your-own) in about 20 minutes on a GPU.
+It is faster because it has 6 layers instead of 12. The stock 6-layer model keeps 53.6%, against 60.0% for the fine-tuned one, in a separate run outside the database. The fine-tuning used other examples of the same dataset, so your own results may differ.
 
 ### Time per result
 
@@ -221,12 +232,12 @@ Measured with version 0.3.0 from hook start to answer, database on the same busy
 
 | Case | Tokens | Reduction | Evidence kept |
 | --- | ---: | ---: | ---: |
-| Test report | 1,191 → 171 | 86% | 100% |
-| Service log | 1,556 → 137 | 91% | 100% |
+| Test report | 1,191 → 191 | 84% | 100% |
+| Service log | 1,556 → 295 | 81% | 100% |
 | JSON response | 3,170 → 78 | 98% | 100% |
-| Documentation | 1,891 → 487 | 74% | 100% |
+| Documentation | 1,891 → 482 | 75% | 100% |
 | Source file | 1,514 → 569 | 62% | 100% |
-| Conversation | 927 → 222 | 76% | 100% |
+| Conversation | 927 → 218 | 76% | 100% |
 
 These are small fixtures written for this project. They catch regressions; they do not predict your savings.
 
@@ -242,12 +253,13 @@ ova expand 'local://000101.log:9-80'
 pytest | ova shape --tool bash --command pytest --query "fix the failing test"
 ova spot src/app.py --query "where are plans built?" --top 10
 
-ova ranker export --out read-backs.jsonl     # wrong cuts, as training examples
+ova ranker train                             # fine-tune the ranker on what your agents missed
+ova ranker export --out misses.jsonl         # only write those misses to a file
 ova ranker compare MY_MODEL --examples held-out.jsonl --use-if-better
-ova ranker use MS_MARCO_MINILM_L_6_V2        # switch by hand
+ova ranker use TOOL_OUTPUT_RANKER            # switch by hand
 ```
 
-**Coming from 0.3?** Your config names the old ranking model, and it keeps working. `ova ranker use MS_MARCO_MINILM_L_6_V2` loads the new default and switches to it. If you connect with `ORACLE_VECTOR_AGENT_DSN` and no config file, run `ova up` instead.
+**Coming from 0.3?** Your config names the old ranking model, and it keeps working. `ova ranker use TOOL_OUTPUT_RANKER` loads the new default and switches to it. If you connect with `ORACLE_VECTOR_AGENT_DSN` and no config file, run `ova up` instead.
 
 ### Your savings
 
@@ -288,10 +300,10 @@ pi and omp also keep the running total in the status bar, and `/oracle-vector-ag
 
 Default in-database models:
 
-- `MS_MARCO_MINILM_L_6_V2`: [`cross-encoder/ms-marco-MiniLM-L-6-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2) reranker (91 MB ONNX, Apache-2.0).
+- `TOOL_OUTPUT_RANKER`: [`jasperan/tool-output-reranker`](https://huggingface.co/jasperan/tool-output-reranker) reranker, fine-tuned on Squeez from [`cross-encoder/ms-marco-MiniLM-L6-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2) (91 MB ONNX, Apache-2.0).
 - `ALL_MINILM_L6_V2`: [`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) embedding (90.7 MB ONNX, 384 dimensions, Apache-2.0).
 
-Optional larger rerankers, both slower per line: `MS_MARCO_MINILM_L_12_V2` ([`cross-encoder/ms-marco-MiniLM-L-12-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L12-v2), 134.3 MB, Apache-2.0) and `MS_MARCO_ELECTRA_BASE` ([`cross-encoder/ms-marco-electra-base`](https://huggingface.co/cross-encoder/ms-marco-electra-base), 438.8 MB, Apache-2.0). Load it with `onnx2oracle` and switch with `ova ranker use`.
+Optional stock rerankers: `MS_MARCO_MINILM_L_6_V2` (the base of the default one), and two that are slower per line: `MS_MARCO_MINILM_L_12_V2` ([`cross-encoder/ms-marco-MiniLM-L-12-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L12-v2), 134.3 MB, Apache-2.0) and `MS_MARCO_ELECTRA_BASE` ([`cross-encoder/ms-marco-electra-base`](https://huggingface.co/cross-encoder/ms-marco-electra-base), 438.8 MB, Apache-2.0). Load it with `onnx2oracle` and switch with `ova ranker use`.
 
 ## Documentation
 
@@ -320,6 +332,24 @@ cd .. && ORACLE_VECTOR_AGENT_DSN='user/password@host:port/service' npm test
 ```
 
 The adapters need Node 22.18 or later. Without a DSN, tests that need Oracle are skipped.
+
+## Credits
+
+The ranker exists because of [Squeez](https://github.com/KRLabsOrg/squeez) by Ádám Kovács and KR Labs. If you use it, please cite their paper:
+
+```bibtex
+@misc{kovács2026squeeztaskconditionedtooloutputpruning,
+      title={Squeez: Task-Conditioned Tool-Output Pruning for Coding Agents},
+      author={Ádám Kovács},
+      year={2026},
+      eprint={2604.04979},
+      archivePrefix={arXiv},
+      primaryClass={cs.SE},
+      url={https://arxiv.org/abs/2604.04979},
+}
+```
+
+Its base model is [`ms-marco-MiniLM-L6-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2) by the [Sentence Transformers](https://www.sbert.net/) team.
 
 ## License
 

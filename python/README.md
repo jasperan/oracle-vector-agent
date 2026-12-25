@@ -68,4 +68,4 @@ ORACLE_VECTOR_AGENT_TEST_ORACLE_DSN='user/password@host:port/service' .venv/bin/
 
 `bench --tune` also searches the ranker's calibration.
 
-`training/train_ranker.py` fine-tunes the ranking model; see [Train your own](../docs/PLUGIN-ORACLE.md#train-your-own).
+`training/train_ranker.py` fine-tunes the ranking model; see [Train on your own misses](../docs/PLUGIN-ORACLE.md#train-on-your-own-misses).

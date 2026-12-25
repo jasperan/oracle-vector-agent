@@ -90,7 +90,7 @@ When both pass, show the user this with the values filled in:
 ```
 ┌─ Oracle Vector Agent is ready ───────────────────────────┐
 │  ✓ Database  <version> at <user>@<dsn>                   │
-│  ✓ Models    ALL_MINILM_L6_V2, MS_MARCO_MINILM_L_6_V2    │
+│  ✓ Models    ALL_MINILM_L6_V2, TOOL_OUTPUT_RANKER        │
 │  ✓ Agent     <agent>                                     │
 │                                                          │
 │  Start a new session to use it.                          │
