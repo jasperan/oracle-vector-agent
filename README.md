@@ -124,7 +124,7 @@ Every line starts out cut and has to earn its place. The same line can stay for 
 
 ![The same 160-line log under three questions. The backup line stays only when you ask about the backup, the checkout line only when you ask about the checkout, and the email line only when you ask about the email. The error line and the last two lines always stay.](docs/diagrams/same-log-three-questions.png)
 
-<sub>Both pictures use the stock 6-layer model. The default ranker keeps the same answers, and 7 to 8 more lines for the checkout and email questions.</sub>
+<sub>Both pictures use the stock 6-layer model. The default ranker keeps the same answers, and 7 to 8 more lines for each question.</sub>
 
 Three quarters of the score come from a cross-encoder, an ONNX model that runs inside the database, and one quarter from simple text matching: words shared with the request, and words like `error`. The model reads each line together with its neighbors, and compares it with what the agent is doing right now as well as with your request. Nothing is embedded, and no text goes to an outside service.
 
@@ -151,7 +151,18 @@ When a failure goes away, the code change that came before it is stored as its f
 
 The default ranker is **[jasperan/tool-output-reranker](https://huggingface.co/jasperan/tool-output-reranker)**, a small cross-encoder fine-tuned for exactly this job: picking the lines of a tool result that answer a question. Setup downloads it from Hugging Face at a fixed version and loads it into your database.
 
-It was fine-tuned on **[Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench)**, an outstanding open dataset by Ádám Kovács and KR Labs. They ran real tool calls on real repositories, marked the lines that answer each question, checked the test set by hand, and gave it all away under Apache-2.0. Without it there would be nothing to train or measure this ranker on. Read [their paper](https://arxiv.org/abs/2604.04979), try [their own models](https://github.com/KRLabsOrg/squeez), and [cite them](#credits) if you build on this.
+It has 23 million parameters, and on tool output it orders lines better than every general reranker we tried, up to 25 times its size ([comparison](https://huggingface.co/jasperan/tool-output-reranker#results)). It owes that to two open datasets:
+
+- **[Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench)**, an outstanding dataset by Ádám Kovács and KR Labs. They ran real tool calls on real repositories, marked the lines that answer each question, and checked the test set by hand.
+- **[SWE-Pruner Pro](https://huggingface.co/datasets/ayanami-kitasan/swe-pruner-pro-training-corpus)** by Yuhang Wang and co-authors: 22,609 tool results from real agent sessions, labelled line by line, with the conversation around them. It taught the ranker how agents really ask.
+
+Both teams gave their work away under Apache-2.0. Read about [Squeez](https://arxiv.org/abs/2604.04979) and [SWE-Pruner Pro](https://arxiv.org/abs/2607.18213), and [cite them](#credits) if you build on this.
+
+To use only the ranker, in your own SQL, one command loads it into a new local container, or with `--dsn` into your database:
+
+```bash
+uv run https://huggingface.co/jasperan/tool-output-reranker/resolve/main/install.py
+```
 
 **It can learn from your work, too.** When your agent opens a file again to see lines that were cut, that may have been a wrong cut, and it is noted in your database. This is on by default. Once there are 200 of them, one command trains a new ranker on them:
 
@@ -161,7 +172,7 @@ It was fine-tuned on **[Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-o
 
 It starts from the latest version on Hugging Face, trains on your machine, and loads the result into your database. It switches only if the new ranker finds more of what you missed and is no worse on public examples. Nothing is trained unless you ask, and nothing is uploaded. [Details and how to turn it off](docs/PLUGIN-ORACLE.md#train-on-your-own-misses).
 
-Do not expect a gain yet. We tried it on real past sessions of one developer, once with the lines the agent opened again and once with 360 outputs labelled by a strong model. Neither gave a better ranker, so nothing was switched. On that work the default ranker is only slightly better than chance, far from its score on public data. [What we measured, and why](docs/PLUGIN-ORACLE.md#what-real-sessions-showed).
+Do not expect a gain yet. We tried it on real past sessions of one developer, once with the lines the agent opened again and once with 360 outputs labelled by a strong model. Neither gave a better ranker, so nothing was switched. On that work, mostly documents and scripts, the default ranker too is only somewhat better than chance, far from its score on public data. [What we measured, and why](docs/PLUGIN-ORACLE.md#what-real-sessions-showed).
 
 ### LangGraph
 
@@ -209,14 +220,15 @@ The extra steps come from source code: the agent gets a shortened file and reads
 
 ### Which lines the ranker keeps
 
-On about 460 results from the test set of [Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench), where the lines that matter are marked. Ranked inside Oracle AI Database:
+Share of the marked lines that reach the model, and the size of what is shown, on held-out results that the engine shortens: about 460 from [Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench), with specific questions, and about 270 from [SWE-Pruner Pro](https://huggingface.co/datasets/ayanami-kitasan/swe-pruner-pro-training-corpus), with the questions of real sessions.
 
-| Ranker | Marked lines kept | Size after | Median time |
-| --- | ---: | ---: | ---: |
-| Stock 12-layer model (default in 0.3) | 53.8% | 20.4% | 1.62 s |
-| [Tool Output Reranker](https://huggingface.co/jasperan/tool-output-reranker) (default) | **62.4%** | 21.0% | **0.77 s** |
+| Ranker, same engine | Squeez: kept | size | SWE-Pruner Pro: kept | size |
+| --- | ---: | ---: | ---: | ---: |
+| Stock 12-layer model (default in 0.3) | 58.8% | 19.3% | 45.5% | 26.6% |
+| Tool Output Reranker v1 | 67.4% | 21.1% | 53.1% | 38.1% |
+| [Tool Output Reranker](https://huggingface.co/jasperan/tool-output-reranker) v2 (default) | **67.8%** | 21.1% | **61.2%** | 36.3% |
 
-It is faster because it has 6 layers instead of 12. The stock 6-layer model keeps 53.6%, against 60.0% for the fine-tuned one, in a separate run outside the database. The fine-tuning used other examples of the same dataset, so your own results may differ.
+Ranking a long result inside Oracle AI Database takes a median of 1.1 s on a busy machine, as with v1. The ranker was trained on other examples of the same two datasets, so your own results may differ: on 108 results from one developer's private sessions the engine keeps 29% of the needed lines in 24% of the space.
 
 ### Time per result
 
@@ -247,10 +259,10 @@ Other models still count 4. [Data, method, and limits](docs/TOKENS.md).
 | Case | Tokens | Reduction | Evidence kept |
 | --- | ---: | ---: | ---: |
 | Test report | 1,191 → 191 | 84% | 100% |
-| Service log | 1,556 → 295 | 81% | 100% |
+| Service log | 1,556 → 137 | 91% | 100% |
 | JSON response | 3,170 → 78 | 98% | 100% |
-| Documentation | 1,891 → 482 | 75% | 100% |
-| Source file | 1,514 → 569 | 62% | 100% |
+| Documentation | 1,891 → 381 | 80% | 100% |
+| Source file | 1,514 → 544 | 64% | 100% |
 | Conversation | 927 → 218 | 76% | 100% |
 
 These are small fixtures written for this project. They catch regressions; they do not predict your savings.
@@ -270,10 +282,10 @@ ova spot src/app.py --query "where are plans built?" --top 10
 ova ranker train                             # fine-tune the ranker on what your agents missed
 ova ranker export --out misses.jsonl         # only write those misses to a file
 ova ranker compare MY_MODEL --examples held-out.jsonl --use-if-better
-ova ranker use TOOL_OUTPUT_RANKER            # switch by hand
+ova ranker use TOOL_OUTPUT_RANKER_V2         # switch by hand
 ```
 
-**Coming from 0.3?** Your config names the old ranking model, and it keeps working. `ova ranker use TOOL_OUTPUT_RANKER` loads the new default and switches to it. If you connect with `ORACLE_VECTOR_AGENT_DSN` and no config file, run `ova up` instead.
+**Coming from an earlier version?** Your config names the old ranking model. It keeps working, but the engine now shows it lines in a form that only the new one was trained on. `ova ranker use TOOL_OUTPUT_RANKER_V2` loads the new default and switches to it. If you connect with `ORACLE_VECTOR_AGENT_DSN` and no config file, run `ova up` instead.
 
 ### Your savings
 
@@ -315,7 +327,7 @@ pi and omp also keep the running total in the status bar, and `/oracle-vector-ag
 
 Default in-database models:
 
-- `TOOL_OUTPUT_RANKER`: [`jasperan/tool-output-reranker`](https://huggingface.co/jasperan/tool-output-reranker) reranker, fine-tuned on Squeez from [`cross-encoder/ms-marco-MiniLM-L6-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2) (91 MB ONNX, Apache-2.0).
+- `TOOL_OUTPUT_RANKER_V2`: [`jasperan/tool-output-reranker`](https://huggingface.co/jasperan/tool-output-reranker) reranker, fine-tuned on Squeez and SWE-Pruner Pro from [`cross-encoder/ms-marco-MiniLM-L6-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2) (24 MB ONNX, 8-bit, Apache-2.0).
 - `ALL_MINILM_L6_V2`: [`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) embedding (90.7 MB ONNX, 384 dimensions, Apache-2.0).
 
 Optional stock rerankers: `MS_MARCO_MINILM_L_6_V2` (the base of the default one), and two that are slower per line: `MS_MARCO_MINILM_L_12_V2` ([`cross-encoder/ms-marco-MiniLM-L-12-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L12-v2), 134.3 MB, Apache-2.0) and `MS_MARCO_ELECTRA_BASE` ([`cross-encoder/ms-marco-electra-base`](https://huggingface.co/cross-encoder/ms-marco-electra-base), 438.8 MB, Apache-2.0). Load it with `onnx2oracle` and switch with `ova ranker use`.
@@ -350,7 +362,7 @@ The adapters need Node 22.18 or later. Without a DSN, tests that need Oracle are
 
 ## Credits
 
-The ranker exists because of [Squeez](https://github.com/KRLabsOrg/squeez) by Ádám Kovács and KR Labs. If you use it, please cite their paper:
+The ranker exists because of [Squeez](https://github.com/KRLabsOrg/squeez) by Ádám Kovács and KR Labs, and [SWE-Pruner Pro](https://github.com/Ayanami1314/swe-pruner-pro) by Yuhang Wang and co-authors. If you use it, please cite their papers:
 
 ```bibtex
 @misc{kovács2026squeeztaskconditionedtooloutputpruning,
@@ -361,6 +373,15 @@ The ranker exists because of [Squeez](https://github.com/KRLabsOrg/squeez) by Á
       archivePrefix={arXiv},
       primaryClass={cs.SE},
       url={https://arxiv.org/abs/2604.04979},
+}
+
+@misc{wang2026sweprunerpro,
+      title={SWE-Pruner Pro: The Coder LLM Already Knows What to Prune},
+      author={Yuhang Wang and Yuling Shi and Shaoqiu Zhang and Jialiang Liang and Shilin He and Siyu Ye and Yuting Chen and Kai Cai and Xiaodong Gu},
+      year={2026},
+      eprint={2607.18213},
+      archivePrefix={arXiv},
+      url={https://arxiv.org/abs/2607.18213},
 }
 ```
 

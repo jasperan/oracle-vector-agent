@@ -71,17 +71,20 @@ Optional parts create their own tables the first time you use them: `OracleVS` (
 
 ## Models
 
-`TOOL_OUTPUT_RANKER` comes from Hugging Face at a fixed commit, so a new upload changes no existing setup. Loaded with [`onnx2oracle`](https://github.com/jasperan/onnx2oracle), which needs a WordPiece tokenizer.
+The default ranker comes from Hugging Face at a fixed commit, as a ready ONNX file, so a new upload changes no existing setup. The other models are converted and loaded with [`onnx2oracle`](https://github.com/jasperan/onnx2oracle), which needs a WordPiece tokenizer.
 
 | Name in Oracle | Source | Task | Size | License |
 | --- | --- | --- | ---: | --- |
-| `TOOL_OUTPUT_RANKER` | [`jasperan/tool-output-reranker`](https://huggingface.co/jasperan/tool-output-reranker) | ranking (default) | 91 MB | Apache-2.0 |
+| `TOOL_OUTPUT_RANKER_V2` | [`jasperan/tool-output-reranker`](https://huggingface.co/jasperan/tool-output-reranker) | ranking (default) | 24 MB | Apache-2.0 |
+| `TOOL_OUTPUT_RANKER` | the same, `v1.1` | ranking (first version) | 91 MB | Apache-2.0 |
 | `MS_MARCO_MINILM_L_6_V2` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | ranking (optional; base of the default) | 91 MB | Apache-2.0 |
 | `MS_MARCO_MINILM_L_12_V2` | `cross-encoder/ms-marco-MiniLM-L-12-v2` | ranking (optional; default before 0.4) | 134.3 MB | Apache-2.0 |
 | `ALL_MINILM_L6_V2` | `sentence-transformers/all-MiniLM-L6-v2` | embeddings, 384 dimensions | 90.7 MB | Apache-2.0 |
 | `MS_MARCO_ELECTRA_BASE` | `cross-encoder/ms-marco-electra-base` | ranking (optional) | 438.8 MB | Apache-2.0 |
 
 ### Which ranker keeps the right lines
+
+These are the measurements from when version 0.4 was built, with the ranker's first version and the line selection of that time. [Current results](../README.md#which-lines-the-ranker-keeps) are in the README, and the ranker alone is compared with other models on [its model card](https://huggingface.co/jasperan/tool-output-reranker#results).
 
 Measured on the 464 examples of the [Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench) test split ([paper](https://arxiv.org/abs/2604.04979)) that the engine shortens. Each has tool output from a coding task and the lines that answer a question marked.
 
@@ -90,7 +93,7 @@ Measured on the 464 examples of the [Squeez](https://huggingface.co/datasets/KRL
 | 0.3, `MS_MARCO_MINILM_L_12_V2` | 48.5% | 73.4% | 19.4% | 1,477 ms |
 | 0.4, `MS_MARCO_MINILM_L_12_V2` | 52.1% | 78.2% | 20.4% | 1,360 ms |
 | 0.4, `MS_MARCO_MINILM_L_6_V2` | 53.6% | 79.3% | 20.7% | 894 ms |
-| 0.4, `TOOL_OUTPUT_RANKER` (default) | **60.0%** | **84.1%** | 21.0% | **883 ms** |
+| 0.4, `TOOL_OUTPUT_RANKER` | **60.0%** | **84.1%** | 21.0% | **883 ms** |
 
 Quality was computed outside the database with the same weights; `ranker compare` inside it gave 53.8% for `MS_MARCO_MINILM_L_12_V2` and 62.4% for `TOOL_OUTPUT_RANKER`. Ranking time is the median of 12 long results in the database, on a busy machine. Whole-file source reads now need the ranker too, which 0.3 did not use for them; that adds about a second on long files.
 
@@ -107,15 +110,17 @@ It is a guess, not proof: an agent can open lines again for other reasons. Colle
 **Training.** `oracle-vector-agent ranker train`, when you ask for it (`--examples FILE` adds your own examples, in the format of `ranker export`):
 
 1. takes the misses, and sets every fifth aside for the test;
-2. downloads the latest [`jasperan/tool-output-reranker`](https://huggingface.co/jasperan/tool-output-reranker) and trains it on your misses, mixed with 1,500 examples of [Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench) so that it does not forget them;
+2. downloads the latest [`jasperan/tool-output-reranker`](https://huggingface.co/jasperan/tool-output-reranker) and trains it on your misses, mixed with 1,500 examples of [the public datasets](#how-the-default-was-trained) so that it does not forget them;
 3. loads the result next to the current ranker, under its own name;
 4. compares the two inside Oracle, and switches only if the new one finds more of the misses that were set aside, is no worse on public examples, and does not show over 5% more. Otherwise it removes the new one.
 
 The public examples matter: the current ranker missed your misses by definition, so almost any other ranker looks better on them.
 
-It needs 200 misses (`--minimum` changes that) and downloads about 3 GB for PyTorch the first time. With 224 misses the whole command took 13 minutes on a machine with an NVIDIA A10, most of it the comparison. About 3 GB of free GPU memory is enough. It trains without a GPU too, but expect well over an hour. The model is trained on your tool output, so treat it as private: nothing uploads it. `ranker use TOOL_OUTPUT_RANKER` goes back.
+It needs 200 misses (`--minimum` changes that) and downloads about 3 GB for PyTorch and 1.6 GB of examples the first time. With 224 misses the whole command took 13 minutes on a machine with an NVIDIA A10, most of it the comparison. About 3 GB of free GPU memory is enough. It trains without a GPU too, but expect well over an hour. The model is trained on your tool output, so treat it as private: nothing uploads it. `ranker use TOOL_OUTPUT_RANKER_V2` goes back. It is stored in full precision, so it ranks slower than the default, which has 8-bit weights.
 
 #### What real sessions showed
+
+Both experiments used the first version of the ranker, `TOOL_OUTPUT_RANKER`, and the line selection of that time.
 
 **Lines the agent opened again.** We rebuilt 305 examples from past omp sessions of one developer: a file or an output that omp had shown shortened, and the lines the agent then opened. About 95% come from omp's own outlines, not from cuts by this engine. The newest quarter of the examples was held out.
 
@@ -140,18 +145,22 @@ So a reopened range is weak evidence of a wrong cut, at least after an outline: 
 - **The ranker is weak on this work.** It puts a needed line above another one 55% of the time; preferring longer lines does it 60% of the time. The question is part of the reason: with a clear one, written by the labeller after seeing the output, the ranker reaches 60% too.
 - **The engine limits what any ranker can do.** Even perfect scores keep 38% of the needed lines, most likely because much of the space goes to structure, such as signatures, headings, and the first and last lines. More training data alone cannot fix that.
 
+**What changed since.** The engine now gives most of the space to the passages the ranker rates best, which raises that limit from 37.7% to 44.0%. The ranker's second version sees four lines on each side of a line and the heading or block it stands under. On the same 108 outputs the engine now keeps 28.8% of the needed lines, at the same size.
+
 This is one developer's work, mostly on documents, scripts, and videos. The labels are not published, because they contain private tool output.
 
 ### How the default was trained
 
-On the 10,508 training examples of Squeez, which is what made this ranker possible, in 19 minutes on one NVIDIA A10:
+On 10,508 examples of [Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench) and 14,008 of [SWE-Pruner Pro](https://huggingface.co/datasets/ayanami-kitasan/swe-pruner-pro-training-corpus), in under three hours on a shared NVIDIA A10. The [model card](https://huggingface.co/jasperan/tool-output-reranker#training) says how the examples were chosen:
 
 ```bash
 cd python
 uv run --with 'torch==2.6.0' --with 'transformers<5' training/train_ranker.py --out ~/ova-ranker
 ```
 
-To release a new version: upload it to the Hugging Face repository with a new tag, then add it to `MODEL_PRESETS` in `setup.py` under a **new** Oracle name, such as `TOOL_OUTPUT_RANKER_V2`, with the commit of the upload. Setup skips names a database already has. The model card is `python/training/MODEL_CARD.md`.
+The model learns the form in which `line_view` in `shaping/shape.py` shows a line. Changing that function needs a newly trained model.
+
+To release a new version: upload it with its ONNX file to the Hugging Face repository under a new tag, then add it to `MODEL_PRESETS` in `setup.py` under a **new** Oracle name, such as `TOOL_OUTPUT_RANKER_V3`, with the commit of the upload. Setup skips names a database already has.
 
 ### How ranking runs
 
