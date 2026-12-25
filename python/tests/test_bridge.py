@@ -69,7 +69,7 @@ SHAPED = 'SHORT\nTo see omitted lines, call the read_artifact tool with ref "loc
     [
         (
             "codex",
-            {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": LONG},
+            {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": LONG, "model": "gpt-test"},
             lambda answer: answer["reason"] if answer["decision"] == "block" else None,
         ),
         (
@@ -87,6 +87,7 @@ def test_hook_answers(env, daemon, harness, event, find):
     request = daemon[-1]
     assert request["intent"] == "find the slow query"
     assert request["input"]["command"] == "make" and request["input"]["text"] == LONG
+    assert request["model"] == event.get("model")
 
 
 def test_gemini_answer_says_nothing_was_blocked(env, daemon):

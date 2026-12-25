@@ -38,7 +38,9 @@ class OracleArtifactStore:
     def __init__(self, conn: Any):
         self.conn = conn
 
-    def save_artifact(self, session_id: str, call_id: str | None, label: str, text: str) -> int:
+    def save_artifact(
+        self, session_id: str, call_id: str | None, label: str, text: str, model: str | None = None
+    ) -> int:
         with acquire(self.conn) as c:
             cur = c.cursor()
             out_id = cur.var(int)
@@ -52,7 +54,7 @@ class OracleArtifactStore:
                 call_id=fit_bytes(call_id or "", 200),
                 label=fit_bytes(label, 200) or "tool",
                 text=text,
-                tokens=count_tokens(text),
+                tokens=count_tokens(text, model),
                 out_id=out_id,
             )
             c.commit()
@@ -72,6 +74,20 @@ class OracleArtifactStore:
             if row is None:
                 return None
             return Artifact(int(row[0]), row[1], row[2], row[3], read_text(row[4]), int(row[5]))
+
+    def cut_model(self, artifact_id: int) -> str | None:
+        """Return the model that was given the shaped version of an artifact, if it was recorded."""
+        with acquire(self.conn) as c:
+            cur = c.cursor()
+            cur.execute(
+                """
+                SELECT JSON_VALUE(stats, '$.model') FROM vector_agent_events
+                WHERE artifact_id = :id AND shaped = 1 FETCH FIRST 1 ROW ONLY
+                """,
+                id=artifact_id,
+            )
+            row = cur.fetchone()
+            return row[0] if row else None
 
     def record_event(
         self,
@@ -340,12 +356,15 @@ class OracleArtifactStore:
 class OracleSink:
     """Adapts the store to the shaping engine's sink."""
 
-    def __init__(self, store: OracleArtifactStore, session_id: str, call_id: str | None):
+    def __init__(
+        self, store: OracleArtifactStore, session_id: str, call_id: str | None, model: str | None = None
+    ):
         self.store = store
         self.session_id = session_id
         self.call_id = call_id
+        self.model = model
         self.saved = ""
 
     def save(self, text: str, label: str) -> str:
         self.saved = text
-        return artifact_ref(self.store.save_artifact(self.session_id, self.call_id, label, text))
+        return artifact_ref(self.store.save_artifact(self.session_id, self.call_id, label, text, self.model))

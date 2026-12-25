@@ -81,7 +81,8 @@ function countRecall(event: ToolResultEvent, ctx: ExtensionContext): void {
   if (!shaped) return;
   // Which lines were missed teaches the ranker, so keep a plain line range.
   const ref = range && /^\d+-\d+$/.test(range) ? `${shaped.artifact}:${range}` : shaped.artifact;
-  sharedWorker().recordRecall(ref, contentText(event.content).length, sessionId, inputPrice(ctx.model));
+  const { length } = contentText(event.content);
+  sharedWorker().recordRecall(ref, length, sessionId, inputPrice(ctx.model), stringField(ctx.model, "id"));
   void showSavings(ctx);
 }
 
@@ -217,6 +218,7 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
       ...conversation(ctx),
       sessionId,
       inputPrice: inputPrice(ctx.model),
+      model: stringField(ctx.model, "id"),
     });
     if (outcome && !outcome.artifact_ref && !output.spill && outcome.text.endsWith(output.body)) {
       // Nothing was cut; the engine only put a note above the output.

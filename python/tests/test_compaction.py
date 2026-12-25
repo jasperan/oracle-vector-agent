@@ -37,6 +37,11 @@ def test_single_turn_session_compacts_to_target():
     assert any("assertion failed in billing" in str(message["content"]) for message in compacted)
 
 
+def test_target_is_in_tokens_of_the_model_that_reads_it():
+    chars = lambda model: sum(len(str(m)) for m in apply_plan(plan_compaction(long_session(), target_tokens=5000, model=model)))  # noqa: E731
+    assert chars("claude-opus-5") < 0.7 * chars(None)
+
+
 def test_kept_tool_calls_keep_their_results():
     compacted = apply_plan(plan_compaction(long_session(), target_tokens=5000))
     called = {call["id"] for message in compacted for call in message.get("tool_calls", [])}

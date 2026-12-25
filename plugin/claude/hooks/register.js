@@ -115,7 +115,8 @@ export function register(on) {
     try {
       const [said, cwd] = await Promise.all([lastSaid($, e.agentId), $.session.cwd()])
       const run = await $.process.run(command('shape-json'), {
-        stdin: JSON.stringify({ input: { ...input, cwd }, session_id: session, intent: prompt, said }),
+        // The engine has one token size for every Claude model.
+        stdin: JSON.stringify({ input: { ...input, cwd }, session_id: session, intent: prompt, said, model: 'claude' }),
       })
       const { text } = JSON.parse(run.stdout)
       if (text === null) return r

@@ -149,7 +149,7 @@ Ranking is one SQL statement per result: the candidate lines travel as a JSON ar
 
 ## Limits
 
-- Token counts are estimates, good for comparing before and after.
+- Token counts are [estimates](TOKENS.md), typically about 10% off for the models that were measured.
 - The ranker reads English best, and only the first 300 characters of a line.
 - Source code is the hardest case: an agent that needs exact code reads it again, which costs a step.
 - A test report with many failures can exceed its budget. The omitted lines are marked and can be read back.

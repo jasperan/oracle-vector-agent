@@ -324,6 +324,19 @@ def test_worker_protocol(worker_env, session_id):
     assert "deadline" in expired["error"]
 
 
+def test_tokens_follow_the_model_and_a_recall_counts_like_its_cut(agent, session_id):
+    call = {"tool": "bash", "command": "cat app.log", "text": log_output()}
+    plain = agent.shape(call)
+    claude = agent.shape(call, model="anthropic/claude-opus-5")
+    assert plain.in_tokens == -(-len(call["text"]) // 4)
+    assert claude.in_tokens == pytest.approx(len(call["text"]) / 2.2, abs=1)
+    assert claude.text.split("\nFull output")[0] == plain.text.split("\nFull output")[0]
+    for cut, size in ((plain, 4), (claude, 2.2)):
+        before = agent.stats()["recalled_tokens"]
+        chars = len(agent.read_artifact(cut.artifact_ref, limit=9, for_model=True)["text"])
+        assert agent.stats()["recalled_tokens"] - before == pytest.approx(chars / size, abs=1)
+
+
 def test_worker_reconnects_after_a_lost_connection(oracle_config, oracle_conn, session_id):
     import argparse
 

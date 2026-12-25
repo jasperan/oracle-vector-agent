@@ -262,7 +262,7 @@ async function ompSession(prompt) {
   const ctx = {
     hasUI: false,
     agent: { kind: "main" },
-    model: { cost: { input: 0.14 } },
+    model: { id: "claude-test", cost: { input: 0.14 } },
     sessionManager: {
       getSessionId: () => "omp-test",
       getBranch: () => [user(prompt, "user"), assistant, user("Background job finished: button colors", "agent")],
@@ -331,11 +331,12 @@ test("omp: reports savings net of what the model reads back", async () => {
     assert.deepEqual(requests.map((request) => request.op), ["shape", "record_recall", "reopened", "shape"]);
     const [cut, recalled, reopened, whole] = requests;
     assert.deepEqual([reopened.input, reopened.session_id], [{ tool: "read", text: "40|abc", path: "app.log" }, "omp-test"]);
-    assert.deepEqual([cut.input.shown_chars, cut.input_price], [3000, 0.14]);
+    assert.deepEqual([cut.input.shown_chars, cut.input_price, cut.model], [3000, 0.14, "claude-test"]);
     assert.deepEqual(cut.messages.at(-1), { role: "assistant", content: "Checking ada." });
     // The engine knows its own artifact, not omp's file.
     assert.equal(recalled.ref, "local://1.log:40-52");
     assert.deepEqual([recalled.chars, recalled.session_id, recalled.input_price], [5, "omp-test", 0.14]);
+    assert.equal(recalled.model, "claude-test");
     assert.equal(whole.input.shown_chars, undefined);
     omp.close();
   });

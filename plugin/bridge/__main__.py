@@ -21,7 +21,11 @@ def main() -> int:
     if command == "shape-json":
         request = json.load(sys.stdin)
         text = client.shape(
-            request["input"], request["session_id"], request["intent"], said=request.get("said") or ""
+            request["input"],
+            request["session_id"],
+            request["intent"],
+            said=request.get("said") or "",
+            model=request.get("model"),
         )
         json.dump({"text": text}, sys.stdout)
         return 0

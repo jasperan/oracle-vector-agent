@@ -28,15 +28,17 @@ def make_pre_model_hook(
     *,
     session_id: str | None = None,
     target_tokens: int = DEFAULT_TARGET_TOKENS,
+    model: str | None = None,
 ) -> Callable[[dict[str, Any]], dict[str, Any]]:
     """Return a LangGraph ``pre_model_hook`` that compacts long context.
 
     The graph state keeps the full history; only the model input shrinks.
+    ``model`` is the model's name, for its token size.
     """
 
     def hook(state: dict[str, Any]) -> dict[str, Any]:
         compacted, plan = agent.compact(
-            state.get("messages", []), target_tokens=target_tokens, session_id=session_id
+            state.get("messages", []), target_tokens=target_tokens, session_id=session_id, model=model
         )
         if not (plan.compact or plan.drop):
             return {"llm_input_messages": state.get("messages", [])}

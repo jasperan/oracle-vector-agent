@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Any
 
 from .plugin import VectorAgent
-from .tokens import tokens_for
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +94,7 @@ def handle(agent: VectorAgent, request: dict[str, Any]) -> Any:
             intent=request.get("intent"),
             session_id=session_id,
             input_price=request.get("input_price"),
+            model=request.get("model"),
         )
         return dataclasses.asdict(outcome)
     if op == "observe":
@@ -110,6 +110,7 @@ def handle(agent: VectorAgent, request: dict[str, Any]) -> Any:
             query=request.get("query"),
             target_tokens=int(request["target_tokens"]),
             session_id=session_id,
+            model=request.get("model"),
         )
         return {"messages": messages, "plan": plan.summary()}
     if op == "read_artifact":
@@ -119,13 +120,15 @@ def handle(agent: VectorAgent, request: dict[str, Any]) -> Any:
             limit=request.get("limit"),
             for_model=True,
             input_price=request.get("input_price"),
+            model=request.get("model"),
         )
     if op == "record_recall":
         agent.record_recall(
             request["ref"],
-            tokens_for(request["chars"]),
+            request["chars"],
             session_id=session_id,
             input_price=request.get("input_price"),
+            model=request.get("model"),
         )
         return None
     if op == "recall":

@@ -155,7 +155,8 @@ def render_savings(stats: dict[str, Any], session_id: str | None = None) -> str:
         )
     lines += [
         "",
-        "Tokens are estimates (characters / 4). Cost counts each saved token once, as uncached input:",
+        "Tokens are estimates from the length of the text and the model, 4 characters each where it is unknown.",
+        "Cost counts each saved token once, as uncached input:",
         "later requests that would have sent it again add to it, extra steps by the agent reduce it.",
     ]
     if stats["unpriced_tokens"]:

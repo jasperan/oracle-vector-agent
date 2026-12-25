@@ -30,6 +30,8 @@ export interface ShapeContext {
   messages?: unknown[];
   intent?: string;
   inputPrice?: number;
+  /** Name of the model, for its token size. */
+  model?: string;
 }
 
 export interface ShapeOutcome {
@@ -326,6 +328,7 @@ export class VectorAgentWorker {
         messages: context.messages,
         intent: context.intent,
         input_price: context.inputPrice,
+        model: context.model,
         session_id: sessionId,
       });
       if (outcome.artifact_ref) this.#cutSessions.add(sessionId);
@@ -360,13 +363,13 @@ export class VectorAgentWorker {
   }
 
   /** Return stored lines for the model; they count against the savings. */
-  readArtifact(ref: string, offset?: number, limit?: number, price?: number): Promise<Artifact> {
-    return this.#request<Artifact>("read_artifact", { ref, offset, limit, input_price: price });
+  readArtifact(ref: string, offset?: number, limit?: number, price?: number, model?: string): Promise<Artifact> {
+    return this.#request<Artifact>("read_artifact", { ref, offset, limit, input_price: price, model });
   }
 
   /** Count a recall that the harness served from its own copy. */
-  recordRecall(ref: string, chars: number, sessionId: string, price?: number): void {
-    this.#request("record_recall", { ref, chars, session_id: sessionId, input_price: price }).catch((error) =>
+  recordRecall(ref: string, chars: number, sessionId: string, price?: number, model?: string): void {
+    this.#request("record_recall", { ref, chars, session_id: sessionId, input_price: price, model }).catch((error) =>
       this.#log(`could not record a recall: ${String(error)}`),
     );
   }

@@ -81,11 +81,11 @@ class CompactionPlan:
         }
 
 
-def _turn_tokens(turn: Turn) -> int:
-    return count_tokens(turn.text) + sum(count_tokens(f"{c.name}{c.arguments}") for c in turn.calls)
+def _turn_tokens(turn: Turn, model: str | None) -> int:
+    return count_tokens(turn.text, model) + sum(count_tokens(f"{c.name}{c.arguments}", model) for c in turn.calls)
 
 
-def split_steps(messages: Sequence[Any]) -> list[Step]:
+def split_steps(messages: Sequence[Any], model: str | None = None) -> list[Step]:
     """Group messages so that each tool call travels with its results."""
     steps: list[Step] = []
     owner: dict[str, Step] = {}
@@ -95,7 +95,7 @@ def split_steps(messages: Sequence[Any]) -> list[Step]:
             step = Step(role=turn.role, turns=[], tokens=0)
             steps.append(step)
         step.turns.append(turn)
-        step.tokens += _turn_tokens(turn)
+        step.tokens += _turn_tokens(turn, model)
         for call in turn.calls:
             owner[call.id] = step
             step.is_edit = step.is_edit or call.name.lower() in _EDIT_TOOLS
@@ -140,9 +140,10 @@ def plan_compaction(
     query: str | None = None,
     target_tokens: int = DEFAULT_TARGET_TOKENS,
     protected_steps: int = RECENT_STEPS,
+    model: str | None = None,
 ) -> CompactionPlan:
     """Decide which steps to keep, fold, or drop to fit ``target_tokens``."""
-    steps = split_steps(messages)
+    steps = split_steps(messages, model)
     before = sum(step.tokens for step in steps)
     plan = CompactionPlan(steps, list(range(len(steps))), [], [], before, before, target_tokens)
     if before <= target_tokens:
@@ -186,11 +187,11 @@ def plan_compaction(
             return 0.5 * recency + 0.5 * importance
         return SEMANTIC_WEIGHT * semantic[index] + RECENCY_WEIGHT * recency + IMPORTANCE_WEIGHT * importance
 
-    remaining = target_tokens - used - count_tokens(LEDGER_HEADER)
+    remaining = target_tokens - used - count_tokens(LEDGER_HEADER, model)
     compact: list[int] = []
     order = sorted(open_, key=lambda i: (-value(i) / math.log2(steps[i].tokens + 4), i))
     for index in order:
-        cost = count_tokens(lines[index]) + 1
+        cost = count_tokens(lines[index], model) + 1
         if steps[index].tokens <= remaining and steps[index].tokens <= 2 * cost:
             kept.add(index)
             remaining -= steps[index].tokens
@@ -199,7 +200,7 @@ def plan_compaction(
             remaining -= cost
     # Spend what is left on restoring the most valuable folded steps in full.
     for index in sorted(compact, key=lambda i: (-value(i), i)):
-        extra = steps[index].tokens - count_tokens(lines[index]) - 1
+        extra = steps[index].tokens - count_tokens(lines[index], model) - 1
         if extra <= remaining:
             compact.remove(index)
             kept.add(index)
@@ -209,7 +210,7 @@ def plan_compaction(
     plan.drop = [i for i in open_ if i not in kept and i not in compact]
     plan.tokens_after = sum(steps[i].tokens for i in kept)
     if compact or plan.drop:
-        plan.tokens_after += count_tokens(_ledger(plan))
+        plan.tokens_after += count_tokens(_ledger(plan), model)
     return plan
 
 

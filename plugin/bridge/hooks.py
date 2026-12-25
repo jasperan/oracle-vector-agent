@@ -230,7 +230,10 @@ def answer(harness_name: str, event: Dict[str, Any]) -> Optional[Answer]:
     if described is None:
         return None
     said = last_said(event.get("transcript_path"))
-    shaped = client.shape(described, session_id, load_intent(session_id), (head, tail), said)
+    model = event.get("model")
+    shaped = client.shape(
+        described, session_id, load_intent(session_id), (head, tail), said, model if isinstance(model, str) else None
+    )
     return harness.answer(shaped) if shaped is not None else None
 
 

@@ -33,7 +33,7 @@ agent.stats()                         # this session; agent.store.stats() for al
 agent.close()
 ```
 
-Two optional arguments make the savings exact: `shape(..., input_price=3.0)` records your model's price in USD per million input tokens, and `read_artifact(..., for_model=True)` subtracts what the model reads back.
+Three optional arguments make the savings more exact: `shape(..., input_price=3.0)` records your model's price in USD per million input tokens, `shape(..., model="claude-opus-5")` sets [how many characters make a token](../docs/TOKENS.md), and `read_artifact(..., for_model=True)` subtracts what the model reads back.
 
 Two more fields help the ranker: `purpose` in the first argument says what this call is for, and the last assistant message in `messages` says what the agent is after. `observe` needs a Git repository and the complete output.
 

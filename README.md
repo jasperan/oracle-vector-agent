@@ -228,6 +228,18 @@ Measured with version 0.3.0 from hook start to answer, database on the same busy
 | `cat app.log`, 160 lines | 6,797 chars | 409 chars (−94%) | 1.63 s |
 | 20 short lines | under 800 chars | untouched | 0.11 s |
 
+### How long a token is
+
+Token counts are estimates from the length of the text. The usual 4 characters per token is far off for tool output, so the sizes were measured on 13,519 replies in 826 real omp sessions, against the input the providers reported:
+
+| Models | Characters per token | Median error | Error at 4 |
+| --- | ---: | ---: | ---: |
+| Claude | 2.2 | 8–12% | 44–47% |
+| GPT | 3.4 | 8% | 15% |
+| DeepSeek | 3.3 | 10–11% | 10–22% |
+
+Other models still count 4. [Data, method, and limits](docs/TOKENS.md).
+
 ### Built-in benchmark
 
 `oracle-vector-agent bench` checks that the evidence each case needs survives.
@@ -283,6 +295,7 @@ pi and omp also keep the running total in the status bar, and `/oracle-vector-ag
 
 - Lines the model read back are subtracted. Results under 800 characters and commands you run by hand are not counted.
 - Cost is an estimate: saved tokens times the input price, each token counted once. It leaves out later requests, which would have sent the token again, and extra steps the agent took. [Measured results](#measured-results) has a real before and after.
+- Tokens are estimates that depend on the model. [How they are counted](docs/TOKENS.md).
 - pi and omp report the price of the model you use. For the other agents, set it in USD per million tokens with `--input-price` or `ORACLE_VECTOR_AGENT_INPUT_PRICE`; the default is $1.00.
 - `--session <id>` narrows the report, and `--json` prints it for scripts.
 

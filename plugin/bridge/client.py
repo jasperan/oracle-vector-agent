@@ -203,11 +203,13 @@ def shape(
     intent: str = "",
     wrapper: Tuple[str, str] = ("", ""),
     said: str = "",
+    model: Optional[str] = None,
 ) -> Optional[str]:
     """Return the shaped text, or ``None`` to keep the original.
 
     ``wrapper`` is text the harness put around the output; it is kept as it is.
-    ``said`` is what the agent wrote since the last prompt.
+    ``said`` is what the agent wrote since the last prompt, and ``model`` the
+    name of the model, for its token size.
     """
     text = tool_input["text"]
     # The engine passes smaller results through; skip the round trip.
@@ -215,7 +217,7 @@ def shape(
         reopened(tool_input, session_id)
         return None
     messages = [{"role": "assistant", "content": said}] if said else []
-    outcome = request("shape", input=tool_input, session_id=session_id, intent=intent, messages=messages)
+    outcome = request("shape", input=tool_input, session_id=session_id, intent=intent, messages=messages, model=model)
     if not outcome["steps"]:
         return None
     hint = ""

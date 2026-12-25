@@ -26,6 +26,10 @@ RECALL_MAX_CHARS = 12_000
 RECALL_MAX_LINES = 500
 
 
+def _known(**values: Any) -> dict[str, Any]:
+    return {key: value for key, value in values.items() if value is not None}
+
+
 class VectorAgent:
     """Context shaping for one Oracle schema.
 
@@ -101,19 +105,21 @@ class VectorAgent:
         intent: str | None = None,
         session_id: str | None = None,
         input_price: float | None = None,
+        model: str | None = None,
     ) -> ShapeOutcome:
         """Shape one tool result and store the original in Oracle.
 
         ``input_price`` is the model's price in USD per million input tokens,
-        used by ``stats``. Raises when the original cannot be stored; keep the
-        raw result then.
+        used by ``stats``. ``model`` is its name, which decides how many
+        characters count as a token. Raises when the original cannot be stored;
+        keep the raw result then.
         """
         input_ = ShapeInput.parse(value)
         sid = session_id or self.session_id
         call_id = input_.tool_call_id or f"call-{uuid.uuid4().hex[:12]}"
         source = input_.command or input_.path or input_.tool
         context = call_context(messages or [], source, intent, input_.purpose)
-        sink = OracleSink(self.store, sid, call_id)
+        sink = OracleSink(self.store, sid, call_id, model)
         outcome = shape_tool_result(input_, context, self.scorer, sink)
         artifact_id = parse_artifact_ref(outcome.artifact_ref)[0] if outcome.artifact_ref else None
         if artifact_id is None:
@@ -121,12 +127,12 @@ class VectorAgent:
         if note := self.observe(input_, session_id=sid):
             outcome.text = f"{note}\n{outcome.text}"
             outcome.steps.append("progress")
-            outcome.out_tokens = count_tokens(outcome.text)
-        before, after = outcome.in_tokens, outcome.out_tokens
+        before = outcome.in_tokens = count_tokens(input_.text, model)
+        after = outcome.out_tokens = count_tokens(outcome.text, model)
         if input_.shown_chars is not None:
-            before = min(before, tokens_for(input_.shown_chars))
+            before = min(before, tokens_for(input_.shown_chars, model))
             after = min(after, before)
-        stats = outcome.stats if input_price is None else {**outcome.stats, "input_price": input_price}
+        stats = {**outcome.stats, **_known(input_price=input_price, model=model)}
         place = workspace.locate(input_.cwd) if outcome.artifact_ref else None
         try:
             self.store.record_event(
@@ -175,14 +181,25 @@ class VectorAgent:
         return self.scorer.score(items, CallContext(intent=query))
 
     def record_recall(
-        self, ref: str, tokens: int, *, session_id: str | None = None, input_price: float | None = None
+        self,
+        ref: str,
+        chars: int,
+        *,
+        session_id: str | None = None,
+        input_price: float | None = None,
+        model: str | None = None,
     ) -> None:
-        """Count omitted text that the model read after all against the savings."""
-        stats = {} if input_price is None else {"input_price": input_price}
+        """Count omitted text that the model read after all against the savings.
+
+        Without a ``model``, it counts like the cut it takes back.
+        """
         try:
+            artifact_id = parse_artifact_ref(ref)[0]
+            model = model or self.store.cut_model(artifact_id)
             self.store.record_event(
-                session_id or self.session_id, None, RECALL_TOOL, ref, 0, tokens, [], stats,
-                artifact_id=parse_artifact_ref(ref)[0],
+                session_id or self.session_id, None, RECALL_TOOL, ref, 0, tokens_for(chars, model), [],
+                _known(input_price=input_price, model=model),
+                artifact_id=artifact_id,
             )
         except Exception:
             logger.warning("could not record a recall", exc_info=True)
@@ -208,6 +225,7 @@ class VectorAgent:
         limit: int | None = None,
         for_model: bool = False,
         input_price: float | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """Return stored lines for ``local://<id>.log[:start-end]``.
 
@@ -235,7 +253,9 @@ class VectorAgent:
         shown = first + len(selected) - 1
         text = "\n".join(selected)
         if for_model:
-            self.record_recall(ref, count_tokens(text), session_id=artifact.session_id, input_price=input_price)
+            self.record_recall(
+                ref, len(text), session_id=artifact.session_id, input_price=input_price, model=model
+            )
         return {
             "ref": ref,
             "text": text,
@@ -253,14 +273,19 @@ class VectorAgent:
         target_tokens: int = DEFAULT_TARGET_TOKENS,
         protected_steps: int = RECENT_STEPS,
         session_id: str | None = None,
+        model: str | None = None,
     ) -> tuple[list[Any], CompactionPlan]:
-        """Return the compacted conversation and the plan behind it."""
+        """Return the compacted conversation and the plan behind it.
+
+        ``model`` is the name of the model that will read it, for its token size.
+        """
         plan = plan_compaction(
             messages,
             scorer=self.scorer,
             query=query,
             target_tokens=target_tokens,
             protected_steps=protected_steps,
+            model=model,
         )
         sid = session_id or self.session_id
         summary = plan.summary()

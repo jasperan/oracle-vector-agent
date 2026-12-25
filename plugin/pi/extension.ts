@@ -102,6 +102,7 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
           numberField(event.input, "offset"),
           numberField(event.input, "limit"),
           inputPrice(ctx.model),
+          stringField(ctx.model, "id"),
         );
         return { content: [{ type: "text", text: artifact.text }], isError: false };
       } catch (error) {
@@ -112,6 +113,7 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
       messages: sessionMessages(ctx),
       intent: prompt,
       inputPrice: inputPrice(ctx.model),
+      model: stringField(ctx.model, "id"),
     });
     if (!outcome) return undefined;
     void showSavings(ctx);
