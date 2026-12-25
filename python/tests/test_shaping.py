@@ -250,6 +250,35 @@ def test_docs_read_keeps_relevant_section():
     assert "## Installation" in out.text and "Rotate API tokens" in out.text
 
 
+class RanksHigh:
+    """Finds the lines that contain ``needle``."""
+
+    def __init__(self, needle):
+        self.needle = needle
+
+    def score(self, items, ctx, views=None):
+        return [0.99 if self.needle in item else 0.01 for item in items]
+
+
+def test_docs_show_a_passage_under_its_heading_from_any_section():
+    sections = [f"## Part {i}\n" + "\n".join(f"Filler sentence {i}.{j} about things." for j in range(20)) for i in range(12)]
+    for i in (1, 4, 6, 9, 11):
+        sections[i] += f"\nThe zebra rule number {i} applies here."
+    out = shape("\n".join(sections), scorer=RanksHigh("zebra"), tool="read", path="RULES.md", intent="zebra rules")
+    assert out.steps == ["docs"]
+    for i in (1, 4, 6, 9, 11):
+        assert f"zebra rule number {i} " in out.text and f"## Part {i}\n" in out.text
+
+
+def test_a_named_function_leaves_room_for_what_the_ranker_found():
+    body = "\n".join(f"    value_{i} = compute_something_long({i}, 'padding text here')" for i in range(58))
+    others = "\n".join(f"def helper_{i}(x):\n    return x + {i}\n" for i in range(60))
+    text = f"def load_settings(path):\n{body}\n\n{others}\ndef other():\n    raise ZebraError('wrong stripe')\n"
+    out = shape(text, scorer=RanksHigh("Zebra"), tool="read", path="a.py", intent="why does load_settings raise ZebraError")
+    assert "def load_settings(path):" in out.text and "value_0 " in out.text
+    assert "ZebraError" in out.text and "def other():" in out.text
+
+
 def test_unicode_line_separators_do_not_shift_line_numbers():
     lines = [f"2026-12-22 INFO row {i} \u2028 payload\x0c {i}" for i in range(100)]
     lines[60] = "2026-12-22 ERROR checkout failed"

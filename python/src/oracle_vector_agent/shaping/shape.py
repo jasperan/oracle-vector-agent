@@ -33,7 +33,7 @@ from .classification import (
     is_json,
     read_extension,
 )
-from .reads import outline_docs, outline_source, strip_line_numbers
+from .reads import declarations, headings, named_code, outline, strip_line_numbers
 from .selection import SelectionPolicy, render_selected, select_evidence
 from .signals import PASS_STATUS_RE, failure_strength, structural_prior, summarize_lines
 from .structured import compact_json, compact_table
@@ -60,8 +60,8 @@ _BUDGETS = {
     LOG: (1000, 3000, 0.05),
     SEARCH: (1250, 5000, 0.25),
     DIFF: (1300, 8000, 0.35),
-    READ_SOURCE: (1500, 6000, 0.12),
-    READ_DOCS: (1350, 5000, 0.12),
+    READ_SOURCE: (1400, 5600, 0.112),
+    READ_DOCS: (1250, 4700, 0.112),
     "text": (1250, 6000, 0.20),
 }
 TEST_BUDGET = 1100
@@ -310,8 +310,8 @@ def _select_window(kind: str, lines: list[str], priorities: list[float], size: i
     else:
         # Unclassified output: its start says what ran, its end how it went.
         policy.mandatory = _strongest_failures(lines, priorities, 8)
-        policy.head_lines = 5
-        policy.tail_lines = 10
+        policy.head_lines = 2
+        policy.tail_lines = 3
     policy.mandatory |= _exit_status(lines, priorities)
     return select_evidence(lines, priorities, policy)
 
@@ -362,22 +362,25 @@ def shape_tool_result(
         passing = {i for i, line in enumerate(lines) if PASS_STATUS_RE.search(line)}
         priorities = _rank(lines, ctx, scorer, passing)
         return _finish_selection(input_, lines, _select_tests(lines, priorities, passing), "tests", sink)
-    # Rank only once the scores are needed: it is a database round trip.
-    if kind == READ_SOURCE:
-        ranked = _rank(lines, ctx, scorer) if scorer and ctx.query else None
-        selected = outline_source(lines, ctx.query, _budget(kind, size), ranked)
-        if selected:
-            return _finish_selection(
-                input_, shown, selected, "outline", sink, first_line=first_line, line_numbers=renumber
-            )
-    elif kind not in (READ_DOCS, SEARCH, DIFF, LOG) and size < TEXT_PASSTHROUGH_CHARS:
+    if kind not in (READ_SOURCE, READ_DOCS, SEARCH, DIFF, LOG) and size < TEXT_PASSTHROUGH_CHARS:
         return _unchanged(input_)
+    # Rank only once the scores are needed: it is a database round trip.
     priorities = _rank(lines, ctx, scorer)
-    if kind == READ_DOCS:
-        selected = outline_docs(lines, ctx.query, priorities, _budget(kind, size))
-        if selected:
+    if kind in (READ_SOURCE, READ_DOCS):
+        source = kind == READ_SOURCE
+        if marks := declarations(lines) if source else headings(lines):
+            # Structural scores alone do not find passages in source code.
+            guess = source and not (scorer and ctx.query)
+            named = named_code(lines, marks, ctx.query) if source else ()
+            selected = outline(lines, marks, _budget(kind, size), None if guess else priorities, named)
             return _finish_selection(
-                input_, shown, selected, "docs", sink, first_line=first_line, line_numbers=renumber
+                input_,
+                shown,
+                selected,
+                "outline" if source else "docs",
+                sink,
+                first_line=first_line,
+                line_numbers=renumber,
             )
     return _finish_selection(
         input_,

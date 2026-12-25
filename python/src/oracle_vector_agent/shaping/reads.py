@@ -1,10 +1,12 @@
-"""Plan long file reads: declaration maps for source, ranked sections for docs."""
+"""Plan long file reads: the relevant passages, on a map of declarations or headings."""
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
+from collections.abc import Iterable
 
-from .selection import SelectionPolicy, select_evidence
-from .signals import STOP_WORDS, query_terms
+from .selection import MAX_LINE_CHARS
+from .signals import STOP_WORDS
 
 _DECLARATION_RE = re.compile(
     r"^\s*(?:export\s+|default\s+|public\s+|private\s+|protected\s+|static\s+|async\s+|abstract\s+|pub(?:\([^)]*\))?\s+)*"
@@ -18,8 +20,11 @@ _FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
 _NUMBERED_RE = re.compile(r"^\s*(\d+)(?:\t|→|: ?|\| ?)(.*)$")
 
 _TARGET_BODY_LINES = 60
-_PASSAGE_SHARE = 0.6
-_PASSAGE_RADIUS = 3
+# Code the question names may take this much of the space, and together with the
+# passages the ranker rates best this much. The map of the file gets the rest.
+_NAMED_SHARE = 0.5
+_PASSAGE_SHARE = 0.9
+_PASSAGE_RADIUS = 2
 
 
 def strip_line_numbers(lines: list[str]) -> tuple[list[str], int | None] | None:
@@ -48,52 +53,32 @@ def _indent(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
-def outline_source(
-    lines: list[str], query: str, budget: int, relevance: list[float] | None = None
-) -> list[int]:
-    """Keep every declaration that fits, plus the body of the ones asked about.
+def declarations(lines: list[str]) -> list[int]:
+    return [i for i, line in enumerate(lines) if _DECLARATION_RE.search(line)]
 
-    With ``relevance`` from the ranker, the passages it rates best come before
-    the declarations, in up to ``_PASSAGE_SHARE`` of the budget.
-    """
-    declarations = [i for i, line in enumerate(lines) if _DECLARATION_RE.search(line)]
-    if not declarations:
-        return []
+
+def named_code(lines: list[str], marks: list[int], query: str) -> list[int]:
+    """The declarations the question names, then their bodies, first lines first."""
     asked = {
         word.lower() for word in _IDENTIFIER_RE.findall(query)
         if len(word) >= 3 and word.lower() not in STOP_WORDS
     }
-    priorities = [0.0] * len(lines)
-    mandatory: set[int] = set()
-    for index in declarations:
-        priorities[index] = 0.6
-    for index in declarations:
+    known = set(marks)
+    found: dict[int, int] = {}
+    for index in marks:
         names = {word.lower() for word in _IDENTIFIER_RE.findall(lines[index].split("(", 1)[0])}
         # A distinctive name match (snake_case, digits, long) beats prose words.
         if not any(name in asked and (len(name) >= 5 or "_" in name) for name in names):
             continue
-        priorities[index] = 1.0
-        mandatory.add(index)
-        for step, cursor in enumerate(range(index + 1, min(len(lines), index + _TARGET_BODY_LINES))):
-            if priorities[cursor] == 0.6 and _indent(lines[cursor]) <= _indent(lines[index]):
+        found[index] = 0
+        for step, cursor in enumerate(range(index + 1, min(len(lines), index + _TARGET_BODY_LINES)), 1):
+            if cursor in known and _indent(lines[cursor]) <= _indent(lines[index]):
                 break
-            priorities[cursor] = max(priorities[cursor], 0.95 - step * 0.004)
-    room = int(budget * _PASSAGE_SHARE)
-    for index in sorted(range(len(lines)), key=lambda i: -relevance[i]) if relevance else ():
-        if room <= 0:
-            break
-        for cursor in range(max(0, index - _PASSAGE_RADIUS), min(len(lines), index + _PASSAGE_RADIUS + 1)):
-            if priorities[cursor] < 0.7:
-                priorities[cursor] = 0.7
-                room -= len(lines[cursor]) + 1
-    return select_evidence(
-        lines,
-        priorities,
-        SelectionPolicy(budget_chars=budget, neighbor_radius=0, mandatory=mandatory, min_priority=0.5),
-    )
+            found[cursor] = min(found.get(cursor, step), step)
+    return sorted(found, key=lambda i: (found[i], i))
 
 
-def _headings(lines: list[str]) -> list[int]:
+def headings(lines: list[str]) -> list[int]:
     found: list[int] = []
     fenced = False
     for index, line in enumerate(lines):
@@ -104,35 +89,40 @@ def _headings(lines: list[str]) -> list[int]:
     return found
 
 
-def outline_docs(lines: list[str], query: str, priorities: list[float], budget: int) -> list[int]:
-    """Keep the heading map and the best lines of the most relevant sections."""
-    headings = _headings(lines)
-    if not headings:
-        return []
-    terms = query_terms(query)
-    bounds = list(zip(headings, headings[1:] + [len(lines)]))
-    if headings[0] > 0:
-        bounds.insert(0, (0, headings[0]))
+def outline(
+    lines: list[str], marks: list[int], budget: int, relevance: list[float] | None, named: Iterable[int] = ()
+) -> list[int]:
+    """Choose lines of a file: named code, the best passages, then its map.
 
-    def section_score(bound: tuple[int, int]) -> float:
-        start, end = bound
-        body = max((priorities[i] for i in range(start + 1, end) if lines[i].strip()), default=0.0)
-        named = 0.25 if any(term in lines[start].lower() for term in terms) else 0.0
-        return 0.7 * body + 0.3 * priorities[start] + named
+    ``marks`` are the declarations or headings. A passage brings the one above
+    it, which says where it belongs. Without ``relevance`` there are no
+    passages, and the map follows the named code.
+    """
+    chosen: set[int] = set()
+    used = 0
 
-    ranks = [0.0] * len(lines)
-    mandatory = {headings[0]}
-    for index in headings:
-        ranks[index] = 0.6
-    for order, bound in enumerate(sorted(bounds, key=lambda b: (-section_score(b), b[0]))[:3]):
-        start, end = bound
-        ranks[start] = 1.0 - 0.1 * order
-        mandatory.add(start)
-        body = sorted((i for i in range(start + 1, end) if lines[i].strip()), key=lambda i: (-priorities[i], i))
-        for position, index in enumerate(body[:12 - 4 * order]):
-            ranks[index] = 0.9 - 0.1 * order - 0.01 * position
-    return select_evidence(
-        lines,
-        ranks,
-        SelectionPolicy(budget_chars=budget, neighbor_radius=0, mandatory=mandatory, min_priority=0.5),
+    def add(indexes: Iterable[int], room: float) -> None:
+        nonlocal used
+        for index in indexes:
+            cost = min(len(lines[index]), MAX_LINE_CHARS) + 1
+            if index not in chosen and used + cost <= room:
+                chosen.add(index)
+                used += cost
+
+    best = [] if relevance is None else sorted(
+        (i for i, line in enumerate(lines) if line.strip()), key=lambda i: (-relevance[i], i)
     )
+
+    def add_passages(share: float) -> None:
+        for index in best:
+            if used >= share * budget:
+                break
+            add(range(max(0, index - _PASSAGE_RADIUS), min(len(lines), index + _PASSAGE_RADIUS + 1)), budget)
+            if above := bisect_right(marks, index):
+                add([marks[above - 1]], budget)
+
+    add(named, budget * _NAMED_SHARE if best else budget)
+    add_passages(_PASSAGE_SHARE)
+    add(marks if relevance is None else sorted(marks, key=lambda i: (-relevance[i], i)), budget)
+    add_passages(1.0)
+    return sorted(chosen)
