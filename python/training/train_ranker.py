@@ -35,6 +35,10 @@ TOOLS = {"read_file": "read", "grep": "grep"}
 QUERY_TOKENS = 62
 DOCUMENT_TOKENS = 192
 SEED = 7
+# Enough to choose an epoch by when most examples are left out anyway.
+QUICK_DEV = 200
+# A batch goes through the model in parts of this size, to fit small GPUs.
+PART = 16
 
 
 def squeez(split: str) -> list[dict]:
@@ -133,8 +137,8 @@ def recall(model, encode: Pairs, examples: list[dict], share: float = 0.1) -> fl
         if not gold:
             continue
         scores: list[float] = []
-        for start in range(0, len(present), 256):
-            batch = [(example["query"], line_view(lines, i)) for i in present[start : start + 256]]
+        for start in range(0, len(present), 4 * PART):
+            batch = [(example["query"], line_view(lines, i)) for i in present[start : start + 4 * PART]]
             with torch.autocast(encode.device, enabled=encode.device == "cuda"):
                 scores += model(**encode(batch)).logits[:, 0].float().tolist()
         best = sorted(range(len(present)), key=lambda k: -scores[k])[: max(len(gold), int(share * len(present)))]
@@ -164,7 +168,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--base", default="cross-encoder/ms-marco-MiniLM-L-6-v2")
     parser.add_argument("--revision", help="commit of --base on Hugging Face")
-    parser.add_argument("--quiet", action="store_true", help="do not print how to load the model")
+    parser.add_argument("--quiet", action="store_true", help="skip the final test and how to load the model")
     parser.add_argument("--read-backs", type=Path, help="examples from `oracle-vector-agent ranker export`")
     parser.add_argument("--public", type=int, help="train on this many Squeez examples instead of all")
     parser.add_argument("--epochs", type=int, default=3)
@@ -180,6 +184,8 @@ def main() -> None:
     train, dev, test = squeez("train"), squeez("dev"), squeez("test")
     with open(out / "held-out.jsonl", "w", encoding="utf-8") as handle:
         handle.writelines(json.dumps(example) + "\n" for example in test)
+    if args.public:
+        dev = random.sample(dev, min(QUICK_DEV, len(dev)))
     own_dev: list[dict] = []
     if args.read_backs:
         own = [json.loads(line) for line in args.read_backs.read_text(encoding="utf-8").splitlines()]
@@ -212,11 +218,13 @@ def main() -> None:
     for epoch in range(args.epochs):
         for start in range(0, len(pairs) - args.batch + 1, args.batch):
             batch = pairs[start : start + args.batch]
-            with torch.autocast(device, enabled=device == "cuda"):
-                logits = model(**encode(batch)).logits[:, 0]
-                loss = loss_of(logits, torch.tensor([pair[2] for pair in batch], device=device))
             optimizer.zero_grad()
-            scaler.scale(loss).backward()
+            for at in range(0, len(batch), PART):
+                part = batch[at : at + PART]
+                with torch.autocast(device, enabled=device == "cuda"):
+                    logits = model(**encode(part)).logits[:, 0]
+                    loss = loss_of(logits, torch.tensor([pair[2] for pair in part], device=device))
+                scaler.scale(loss * len(part) / len(batch)).backward()
             scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             scaler.step(optimizer)
@@ -228,10 +236,10 @@ def main() -> None:
             best = score
             saved = save(model, tokenizer, out)
         pairs = sample(train)
+    if args.quiet:  # The caller compares the models itself.
+        return
     model = AutoModelForSequenceClassification.from_pretrained(saved).to(device)
     print(f"held-out test {recall(model, encode, test):.3f}; saved {saved}")
-    if args.quiet:
-        return
     print(
         "\nLoad it next to the current model, then compare the two:\n"
         f"  HF_HUB_OFFLINE=1 onnx2oracle load --from-huggingface {MODEL_ID} --cache-dir {out}/hub "
