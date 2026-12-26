@@ -18,7 +18,10 @@ import {
   savingsStatus,
   savingsText,
   stringField,
+  type Operation,
+  type Savings,
   type ShapeContext,
+  type ShapeOutcome,
   type ToolResult,
 } from "../shared/worker.ts";
 
@@ -46,6 +49,8 @@ interface Shaped {
 // Subagents load the extension again in the same process. They share one
 // worker, so that a fan-out does not open a database connection per agent.
 let worker: VectorAgentWorker | undefined;
+// `/oracle-vector-agent off`: nothing is shaped or stored, in subagents too.
+let paused = false;
 // Every result that was shaped, by `<session>/<spill>`.
 const shapedSpills = new Map<string, Shaped>();
 
@@ -55,14 +60,40 @@ function sharedWorker(): VectorAgentWorker {
 }
 
 /** Runs beside the session: a tool result never waits for the status bar. */
-async function showSavings(ctx: ExtensionContext): Promise<void> {
-  if (!ctx.hasUI) return;
+async function showSavings(ctx: ExtensionContext, measured?: (session: Savings) => void): Promise<void> {
+  if (!ctx.hasUI && !measured) return;
   try {
     const report = await sharedWorker().savings(ctx.sessionManager.getSessionId());
-    ctx.ui.setStatus(STATUS_KEY, savingsStatus(report));
+    measured?.(report.session);
+    if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, savingsStatus(report));
   } catch {
     // Oracle is unavailable, or the session has ended.
   }
+}
+
+/**
+ * The After Hours viewer draws database activity from two kinds of session
+ * entries. They hold IDs, fixed words, and sizes. The model never sees them.
+ */
+function afterHours(pi: ExtensionAPI, ctx: ExtensionContext) {
+  const session = ctx.sessionManager.getSessionId();
+  const append = (type: string, data: object) => {
+    if (sharedWorker().afterHours && ctx.sessionManager.getSessionId() === session) pi.appendEntry(`after-hours:${type}`, data);
+  };
+  return {
+    onOperation: (operation: Operation) => append("oracledb", operation),
+    /** `shown` is what the model would have read without the cut. */
+    shaped(callId: string, outcome: ShapeOutcome, length: number, shown: number): void {
+      if (!sharedWorker().afterHours) return void showSavings(ctx);
+      const originalTokens = Math.round((outcome.in_tokens * Math.min(shown, length)) / length);
+      const savedTokens = Math.max(0, originalTokens - outcome.out_tokens);
+      void showSavings(ctx, ({ in_tokens, saved_tokens }) => {
+        const saved = Math.max(0, saved_tokens);
+        const reduction = saved ? (100 * saved) / in_tokens : null;
+        append("vector-reduction", { session, reduction, saved, callId, originalChars: shown, originalTokens, savedTokens });
+      });
+    },
+  };
 }
 
 /** omp serves its own spill files, so tell the engine what the model read back. */
@@ -96,7 +127,11 @@ function reopenedLines(event: ToolResultEvent, ctx: ExtensionContext): void {
 }
 
 /** omp summarizes some test runs itself. Compare the full output it kept. */
-async function summarizedCheck(event: ToolResultEvent, ctx: ExtensionContext): Promise<string | undefined> {
+async function summarizedCheck(
+  event: ToolResultEvent,
+  ctx: ExtensionContext,
+  onOperation: (operation: Operation) => void,
+): Promise<string | undefined> {
   const command = stringField(event.input, "command");
   const meta = isRecord(event.details) ? event.details.meta : undefined;
   const minimized = isRecord(meta) ? meta.minimized : undefined;
@@ -105,7 +140,7 @@ async function summarizedCheck(event: ToolResultEvent, ctx: ExtensionContext): P
   const file = spill && (await ctx.sessionManager.getArtifactPath(spill));
   if (!file || (await stat(file)).size > MAX_SPILL_BYTES) return undefined;
   const text = await readFile(file, "utf8");
-  return sharedWorker().observe({ tool: "bash", text, command, cwd: ctx.cwd }, ctx.sessionManager.getSessionId());
+  return sharedWorker().observe({ tool: "bash", text, command, cwd: ctx.cwd }, ctx.sessionManager.getSessionId(), onOperation);
 }
 
 function splitNotices(lines: string[]): { body: string[]; notices: string[] } {
@@ -185,19 +220,21 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
     if (ctx.agent.kind !== "main") return;
     worker?.close();
     worker = undefined;
+    paused = false;
     shapedSpills.clear();
   });
 
   pi.on("tool_result", async (event, ctx) => {
     // Code in an eval cell parses the results of its own tool calls.
-    if (event.parentToolCallId) return undefined;
+    if (paused || event.parentToolCallId) return undefined;
+    const viewer = afterHours(pi, ctx);
     countRecall(event, ctx);
     const output =
       event.toolName === "bash" ? await shellOutput(event, ctx) : event.toolName === "read" ? fileRead(event) : undefined;
     const others = event.content.filter((part) => part.type !== "text");
     if (!output) {
       reopenedLines(event, ctx);
-      const note = event.toolName === "bash" ? await summarizedCheck(event, ctx) : undefined;
+      const note = event.toolName === "bash" ? await summarizedCheck(event, ctx, viewer.onOperation) : undefined;
       return note ? { content: [{ type: "text", text: `${note}\n${contentText(event.content)}` }, ...others] } : undefined;
     }
 
@@ -219,6 +256,7 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
       sessionId,
       inputPrice: inputPrice(ctx.model),
       model: stringField(ctx.model, "id"),
+      onOperation: viewer.onOperation,
     });
     if (outcome && !outcome.artifact_ref && !output.spill && outcome.text.endsWith(output.body)) {
       // Nothing was cut; the engine only put a note above the output.
@@ -238,13 +276,20 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
     if (text.length >= contentText(event.content).length) return undefined;
 
     shapedSpills.set(`${sessionId}/${spill}`, { artifact: outcome.artifact_ref!.replace(/:[^:/]*$/, "") });
-    void showSavings(ctx);
+    viewer.shaped(event.toolCallId, outcome, output.body.length, input.shown_chars ?? output.body.length);
     return { content: [{ type: "text", text }, ...others] };
   });
 
   pi.registerCommand("oracle-vector-agent", {
-    description: "Show the tokens and cost Oracle Vector Agent saved, in this session and in total",
-    handler: async (_args, ctx) => {
+    description: "Show the tokens and cost saved; off: leave tool results alone and store nothing until omp restarts; on: resume",
+    handler: async (args, ctx) => {
+      const state = args.trim();
+      if (state === "on" || state === "off") paused = state === "off";
+      if (paused) {
+        ctx.ui.setStatus(STATUS_KEY, undefined);
+        ctx.ui.notify("Oracle Vector Agent is off. /oracle-vector-agent on resumes it.", "info");
+        return;
+      }
       try {
         ctx.ui.notify(savingsText(await sharedWorker().savings(ctx.sessionManager.getSessionId())), "info");
       } catch (error) {

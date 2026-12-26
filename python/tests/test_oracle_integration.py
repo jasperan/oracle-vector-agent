@@ -324,6 +324,25 @@ def test_worker_protocol(worker_env, session_id):
     assert "deadline" in expired["error"]
 
 
+def test_worker_describes_operations_only_for_after_hours(worker_env, session_id):
+    call = {"id": 7, "op": "shape", "session_id": session_id, "input": {"tool": "bash", "command": "cat a.log", "text": log_output()}}
+    frames = {}
+    for state in ("0", "1"):
+        out = subprocess.run(
+            [sys.executable, "-m", "oracle_vector_agent", "worker"], input=json.dumps(call) + "\n",
+            env={**worker_env, "ORACLE_VECTOR_AGENT_AFTER_HOURS": state}, capture_output=True, text=True, timeout=60,
+        ).stdout
+        frames[state] = [json.loads(line) for line in out.splitlines()]
+    assert [frame.get("event") for frame in frames["0"]] == ["ready", None]
+    ready, *operations, answer = frames["1"]
+    assert ready["after_hours"] is True and answer["ok"] is True
+    assert {"rerank", "store"} <= {operation["action"] for operation in operations}
+    started = {operation["id"] for operation in operations if operation["phase"] == "running"}
+    assert started == {operation["id"] for operation in operations if operation["phase"] == "success"}
+    for operation in operations:
+        assert operation.keys() == {"event", "request", "id", "action", "phase"} and operation["request"] == 7
+
+
 def test_tokens_follow_the_model_and_a_recall_counts_like_its_cut(agent, session_id):
     call = {"tool": "bash", "command": "cat app.log", "text": log_output()}
     plain = agent.shape(call)

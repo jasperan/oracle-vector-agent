@@ -32,11 +32,14 @@ export interface ShapeContext {
   inputPrice?: number;
   /** Name of the model, for its token size. */
   model?: string;
+  /** Called while the result is shaped, when `afterHours` is on. */
+  onOperation?: (operation: Operation) => void;
 }
 
 export interface ShapeOutcome {
   text: string;
   steps: string[];
+  /** Tokens of the whole text, and of what replaces it. */
   in_tokens: number;
   out_tokens: number;
   artifact_ref: string | null;
@@ -53,6 +56,7 @@ export interface Artifact {
 
 export interface Savings {
   sessions: number;
+  in_tokens: number;
   saved_tokens: number;
   /** Share of the original tokens, 0 to 1. */
   reduction: number;
@@ -64,7 +68,15 @@ export interface SavingsReport {
   total: Savings;
 }
 
+/** One database operation, as it starts and ends. Never its SQL or its values. */
+export interface Operation {
+  id: string;
+  action: string;
+  phase: string;
+}
+
 interface Pending {
+  onOperation?: (operation: Operation) => void;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
 }
@@ -194,6 +206,8 @@ function workerOptions(maxRerankItems?: number): string[] {
 /** One Python worker with one database connection, restarted when it dies. */
 export class VectorAgentWorker {
   readonly sessionId: string;
+  /** The user wants database activity in the session, for the After Hours viewer. */
+  afterHours = false;
   readonly #debug = process.env.ORACLE_VECTOR_AGENT_DEBUG === "1";
   readonly #timeoutMs: number;
   readonly #options: string[];
@@ -265,7 +279,10 @@ export class VectorAgentWorker {
         for (const line of lines) {
           const message = parseFrame(line);
           if (!message) continue;
-          if (message.event === "ready") ready(child);
+          if (message.event === "ready") {
+            this.afterHours = message.after_hours === true;
+            ready(child);
+          } else if (message.event === "operation") this.#operation(message);
           else if (message.event === "error") failed(new Error(String(message.error)));
           else this.#settle(message);
         }
@@ -283,6 +300,10 @@ export class VectorAgentWorker {
     });
   }
 
+  #operation({ request, id, action, phase }: Record<string, unknown>): void {
+    this.#pending.get(Number(request))?.onOperation?.({ id: String(id), action: String(action), phase: String(phase) });
+  }
+
   #settle(message: Record<string, unknown>): void {
     const pending = this.#pending.get(Number(message.id));
     if (!pending) return;
@@ -291,7 +312,7 @@ export class VectorAgentWorker {
   }
 
   /** Send one request. The timeout covers worker startup as well. */
-  async #request<T>(op: string, payload: Record<string, unknown>): Promise<T> {
+  async #request<T>(op: string, payload: Record<string, unknown>, onOperation?: Pending["onOperation"]): Promise<T> {
     const id = this.#nextId++;
     const deadline = (Date.now() + this.#timeoutMs) / 1000;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -300,7 +321,7 @@ export class VectorAgentWorker {
     });
     const answered = this.#start().then((child) => {
       return new Promise<unknown>((resolveRequest, reject) => {
-        this.#pending.set(id, { resolve: resolveRequest, reject });
+        this.#pending.set(id, { resolve: resolveRequest, reject, onOperation });
         child.stdin.write(`${JSON.stringify({ id, op, deadline, session_id: this.sessionId, ...payload })}\n`);
       });
     });
@@ -330,7 +351,7 @@ export class VectorAgentWorker {
         input_price: context.inputPrice,
         model: context.model,
         session_id: sessionId,
-      });
+      }, context.onOperation);
       if (outcome.artifact_ref) this.#cutSessions.add(sessionId);
       return outcome.steps.length > 0 ? outcome : undefined;
     } catch (error) {
@@ -351,11 +372,15 @@ export class VectorAgentWorker {
    * Compare a check with its last run, for output that stays as it is.
    * `undefined` when there is nothing to say.
    */
-  async observe(input: ToolResult, sessionId = this.sessionId): Promise<string | undefined> {
+  async observe(
+    input: ToolResult,
+    sessionId = this.sessionId,
+    onOperation?: Pending["onOperation"],
+  ): Promise<string | undefined> {
     if (!isCheck(input.command)) return undefined;
     try {
       const payload = { input: { cwd: process.cwd(), ...input }, session_id: sessionId };
-      return (await this.#request<{ note: string }>("observe", payload)).note || undefined;
+      return (await this.#request<{ note: string }>("observe", payload, onOperation)).note || undefined;
     } catch (error) {
       this.#log(`could not compare a check: ${String(error)}`);
       return undefined;

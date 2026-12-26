@@ -249,7 +249,13 @@ test("Cline: shapes each entry of a batched result", oracle, async () => {
 async function ompSession(prompt) {
   const handlers = new Map();
   const { default: extension } = await import("../omp/extension.ts");
-  extension({ on: (event, handler) => handlers.set(event, handler), registerCommand: () => {} });
+  let command;
+  const entries = [];
+  extension({
+    on: (event, handler) => handlers.set(event, handler),
+    registerCommand: (_name, { handler }) => (command = handler),
+    appendEntry: (type, data) => entries.push([type, data]),
+  });
   const folder = mkdtempSync(join(tmpdir(), "ova-omp-"));
   let next = 0;
   const pathOf = (id) => join(folder, `${id}.log`);
@@ -261,6 +267,7 @@ async function ompSession(prompt) {
   const assistant = { type: "message", message: { role: "assistant", content: [{ type: "text", text: "Checking ada." }] } };
   const ctx = {
     hasUI: false,
+    ui: { notify: () => {}, setStatus: () => {} },
     agent: { kind: "main" },
     model: { id: "claude-test", cost: { input: 0.14 } },
     sessionManager: {
@@ -272,6 +279,8 @@ async function ompSession(prompt) {
   };
   return {
     save,
+    entries,
+    command: (args) => command(args, ctx),
     saved: (id) => readFileSync(pathOf(id), "utf8"),
     result: (toolName, input, text, extra = {}) =>
       handlers.get("tool_result")(
@@ -341,6 +350,67 @@ test("omp: reports savings net of what the model reads back", async () => {
     omp.close();
   });
   rmSync(folder, { recursive: true, force: true });
+});
+
+/** A worker that reports one database operation while it shapes. */
+const operating = (records) => `
+  console.log('{"event":"ready","after_hours":${records}}');
+  require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+    const { id, op } = JSON.parse(line);
+    const frame = (value) => console.log(JSON.stringify(value));
+    const savings = { sessions: 1, in_tokens: 1000, saved_tokens: 800, reduction: 0.8, saved_usd: 0.1 };
+    if (op === "savings") return frame({ id, ok: true, result: { session: savings, total: savings } });
+    const operation = { event: "operation", request: id, id: "00112233aabbccdd", action: "rerank" };
+    frame({ ...operation, phase: "running" });
+    frame({ ...operation, phase: "success" });
+    const text = "short\\nFull output: local://1.log:1-9";
+    frame({ id, ok: true, result: { text, steps: ["window"], artifact_ref: "local://1.log:1-9", in_tokens: 1000, out_tokens: 50 } });
+  });`;
+
+test("omp: describes database activity for After Hours, without any content", async () => {
+  await withWorkerScript(operating(true), async () => {
+    const omp = await ompSession("Why was ada signed out?");
+    const log = fixture("app.log").trimEnd();
+    await omp.result("bash", { command: "cat app.log" }, log);
+    // omp had cut this one, so only part of it would have reached the model.
+    const spill = await omp.save(log);
+    const half = Math.round(log.length / 2);
+    await omp.result("bash", { command: "serve" }, log.slice(0, half), { details: { meta: { truncation: { artifactId: spill } } } });
+    await new Promise((done) => setTimeout(done, 200)); // Sizes follow the result; it does not wait for them.
+    const operation = (phase) => ["after-hours:oracledb", { id: "00112233aabbccdd", action: "rerank", phase }];
+    const size = (originalChars, originalTokens) => ["after-hours:vector-reduction", {
+      session: "omp-test", reduction: 80, saved: 800, callId: "call-1", originalChars, originalTokens, savedTokens: originalTokens - 50,
+    }];
+    const sorted = [...omp.entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    assert.deepEqual(sorted, [
+      operation("running"), operation("success"), operation("running"), operation("success"),
+      size(log.length, 1000), size(half, 500),
+    ]);
+    omp.close();
+  });
+});
+
+test("omp: writes no session entries unless After Hours is on", async () => {
+  await withWorkerScript(operating(false), async () => {
+    const omp = await ompSession("Why was ada signed out?");
+    assert.ok(await omp.result("bash", { command: "cat app.log" }, fixture("app.log")));
+    await new Promise((done) => setTimeout(done, 100));
+    assert.deepEqual(omp.entries, []);
+    omp.close();
+  });
+});
+
+test("omp: off leaves results alone and sends nothing to the database", async () => {
+  await withWorkerScript(operating(true), async () => {
+    const omp = await ompSession("Why was ada signed out?");
+    const run = () => omp.result("bash", { command: "cat app.log" }, fixture("app.log"));
+    await omp.command("off");
+    assert.equal(await run(), undefined);
+    assert.deepEqual(omp.entries, []);
+    await omp.command("on");
+    assert.ok(await run());
+    omp.close();
+  });
 });
 
 test("omp: puts the comparison above output it leaves as it is", async () => {

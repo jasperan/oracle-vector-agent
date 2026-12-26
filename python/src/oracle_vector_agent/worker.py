@@ -17,18 +17,57 @@ import json
 import logging
 import math
 import os
+import secrets
 import socketserver
 import sys
 import threading
 import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from .oracle.config import after_hours
 from .plugin import VectorAgent
 
 logger = logging.getLogger(__name__)
 
 DB_CALL_TIMEOUT_MS = 15_000
+
+
+def _action(statement: Any) -> str:
+    """What a statement does, in the words After Hours shows."""
+    sql = statement.lstrip().upper() if isinstance(statement, str) else ""
+    if sql.startswith(("INSERT ", "UPDATE ", "MERGE ", "DELETE ")):
+        return "store"
+    if not sql.startswith(("SELECT", "WITH")):
+        return "execute"
+    if "PREDICTION(" in sql:
+        return "rerank"
+    if "VECTOR_EMBEDDING(" in sql:
+        return "embed"
+    if "VECTOR_DISTANCE(" in sql or "FROM VECTOR_AGENT_ARTIFACTS WHERE ID" in sql:
+        return "recall"
+    return "query"
+
+
+def _report_operations(request: Callable[[], Any], emit: Callable[[bytes], None]) -> None:
+    """Announce each database operation as it starts and ends. Never its SQL, its values, or an error text."""
+    import oracledb
+
+    def observe(name: str, arguments: Mapping[str, Any]) -> Callable[[Any], None] | None:
+        request_id = request()
+        if name not in ("execute", "executemany") or request_id is None:
+            return None
+        operation = {
+            "event": "operation", "request": request_id,
+            "id": secrets.token_hex(8), "action": _action(arguments.get("statement")),
+        }
+        emit(frame({**operation, "phase": "running"}))
+        return lambda result: emit(
+            frame({**operation, "phase": "failed" if isinstance(result, BaseException) else "success"})
+        )
+
+    oracledb.register_params_hook(lambda params: params.set(operation_callback=observe))
 
 
 class Service:
@@ -37,6 +76,7 @@ class Service:
     def __init__(self, args: argparse.Namespace):
         self._args = args
         self._lock = threading.Lock()
+        self.request_id: Any = None  # What a stdio worker is answering.
         self._agent = self._open()
 
     def _open(self) -> VectorAgent:
@@ -70,6 +110,7 @@ class Service:
                 # work, or a slow spell would grow into a permanent backlog.
                 if time.time() > request.get("deadline", math.inf):
                     raise TimeoutError("the client's deadline has passed")
+                self.request_id = request_id
                 result = handle(self._live_agent(), request)
             return frame({"id": request_id, "ok": True, "result": result})
         except Exception as exc:
@@ -151,12 +192,16 @@ def run_worker(args: argparse.Namespace) -> int:
 
     # stdout carries protocol frames only; anything a library prints goes to stderr.
     with contextlib.redirect_stdout(sys.stderr):
+        service: Service | None = None
         try:
+            if records := after_hours():
+                # The driver asks for the callback when it connects.
+                _report_operations(lambda: service and service.request_id, emit)
             service = Service(args)
         except Exception as exc:
             emit(frame({"event": "error", "error": f"{type(exc).__name__}: {exc}"}))
             return 1
-        emit(frame(service.ready_frame()))
+        emit(frame({**service.ready_frame(), "after_hours": records}))
         try:
             for line in sys.stdin.buffer:
                 if line.strip():

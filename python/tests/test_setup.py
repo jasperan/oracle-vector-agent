@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from oracle_vector_agent.oracle import OracleConfig
-from oracle_vector_agent.setup import install_launcher, write_config
+from oracle_vector_agent.oracle.config import after_hours
+from oracle_vector_agent.setup import install_launcher, set_after_hours, write_config
 
 LAUNCHER = Path(__file__).resolve().parents[2] / "plugin" / "bin" / "oracle-vector-agent"
 
@@ -56,3 +57,19 @@ def test_dsn_parsing():
     assert (cfg.user, cfg.password, cfg.dsn) == ("app", "p@ss", "localhost:1522/FREEPDB1")
     with pytest.raises(ValueError):
         OracleConfig.from_dsn("not-a-dsn")
+
+
+def test_after_hours_setting_survives_a_new_ranker(home, monkeypatch):
+    assert set_after_hours(True) == 1 and not after_hours()  # Nothing to change yet.
+    cfg = OracleConfig(user="u", password="p", dsn="localhost:1/X")
+    path = write_config(cfg)
+    assert not after_hours()
+    set_after_hours(True)
+    write_config(OracleConfig(user="u", password="p", dsn="localhost:1/X", reranker_model="OTHER"))
+    assert after_hours() and OracleConfig.from_env().reranker_model == "OTHER"
+    assert path.stat().st_mode & 0o777 == 0o600
+    monkeypatch.setenv("ORACLE_VECTOR_AGENT_AFTER_HOURS", "0")
+    assert not after_hours()
+    monkeypatch.delenv("ORACLE_VECTOR_AGENT_AFTER_HOURS")
+    set_after_hours(False)
+    assert not after_hours() and OracleConfig.from_env().password == "p"

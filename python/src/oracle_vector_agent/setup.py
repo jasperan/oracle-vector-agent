@@ -78,6 +78,7 @@ def _write_private(path: Path, payload: dict[str, Any]) -> None:
 
 def write_config(cfg: OracleConfig) -> Path:
     target = config_path()
+    after_hours = target.exists() and json.loads(target.read_text(encoding="utf-8")).get("after_hours") is True
     _write_private(
         target,
         {
@@ -86,9 +87,22 @@ def write_config(cfg: OracleConfig) -> Path:
             "host_dsn": cfg.dsn,
             "reranker_model": cfg.reranker_model,
             "embedder_model": cfg.embedder_model,
+            **({"after_hours": True} if after_hours else {}),
         },
     )
     return target
+
+
+def set_after_hours(on: bool) -> int:
+    path = config_path()
+    if not path.exists():
+        print("There is no config file. Set ORACLE_VECTOR_AGENT_AFTER_HOURS=1 instead.", file=sys.stderr)
+        return 1
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.pop("after_hours", None)
+    _write_private(path, {**data, **({"after_hours": True} if on else {})})
+    print(f"Activity records for After Hours are {'on' if on else 'off'} in new sessions.")
+    return 0
 
 
 def install_launcher() -> Path | None:

@@ -40,6 +40,15 @@ def input_price() -> float:
     return parse_price(value) if value else DEFAULT_INPUT_PRICE
 
 
+def after_hours() -> bool:
+    """Whether to describe database activity in the agent's session, for the After Hours viewer."""
+    value = os.environ.get(f"{ENV_PREFIX}AFTER_HOURS")
+    if value:
+        return value != "0"
+    path = config_path()
+    return path.exists() and json.loads(path.read_text(encoding="utf-8")).get("after_hours") is True
+
+
 @dataclass(frozen=True)
 class OracleConfig:
     user: str

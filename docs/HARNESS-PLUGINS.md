@@ -92,8 +92,19 @@ Every adapter fails open. If the database is down, the worker crashes, or a requ
 | `ORACLE_VECTOR_AGENT_INPUT_PRICE` | USD per million input tokens for `stats`, where the agent does not report its model's price (default 1.00) |
 | `ORACLE_VECTOR_AGENT_LEARN=0` | do not record which omitted lines the agent opens again |
 | `ORACLE_VECTOR_AGENT_DEBUG=1` | print why a result was left alone |
+| `ORACLE_VECTOR_AGENT_AFTER_HOURS=1` | omp: describe database activity in the session log, for [After Hours](#after-hours) |
 
 Generic `ORACLE_USER`, `ORACLE_PASSWORD`, and `ORACLE_DSN` are ignored on purpose: a coding agent inherits your project's environment, and those often point at the project's own database.
+
+### After Hours
+
+[After Hours](https://github.com/jasperan/omp-agent-sim) draws omp agents at work, with every query, ranking, and save in Oracle. It reads them from omp's session log, where this plugin writes them when you ask for it:
+
+```bash
+oracle-vector-agent after-hours on     # or off; applies to new sessions
+```
+
+The entries hold random IDs, the kind and state of each operation, and sizes. SQL, commands, and output never go in, and the model does not see the entries.
 
 ## Verification
 
