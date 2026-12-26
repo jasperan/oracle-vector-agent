@@ -425,7 +425,7 @@ The ranker exists because of [Squeez](https://github.com/KRLabsOrg/squeez) by Á
 }
 ```
 
-**Related work.** [Spotlight](https://stencil.so/blog/spotlight) by Stencil also scores tool output line by line and folds the rest, with the attention of a larger model that runs in their cloud. It scores every line, where this project ranks 40 candidates in your own database.
+**Related work.** [Spotlight](https://stencil.so/blog/spotlight) by Stencil also scores tool output line by line and folds the rest, with the attention of a larger model that runs in their cloud. It scores every line, where this project ranks 40 candidates in your own database. I fine-tuned [my own reranker](https://huggingface.co/jasperan/tool-output-reranker) for that: 23 million parameters, open weights, running inside your database, so there is no fee per token and no output leaves for a ranking service. It beat the five open rerankers I tested on [two public test sets](https://huggingface.co/jasperan/tool-output-reranker#results), whose training parts it had learned from. I have not compared it with Spotlight.
 
 The ranker's base model is [`ms-marco-MiniLM-L6-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2) by the [Sentence Transformers](https://www.sbert.net/) team.
 
