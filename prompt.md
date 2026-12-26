@@ -18,14 +18,11 @@ macOS and Linux. On Windows, use WSL. The CLI runs through `uv`; if `uv --versio
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-The repository is private for now, so the clone needs GitHub access (`gh auth status`, or existing Git credentials). Never ask the user to paste a secret into the chat.
-
 ```bash
 if [ -d ~/.oracle-vector-agent/src/.git ]; then
   git -C ~/.oracle-vector-agent/src pull --ff-only
 else
-  gh repo clone jasperan/oracle-vector-agent ~/.oracle-vector-agent/src ||
-    git clone https://github.com/jasperan/oracle-vector-agent ~/.oracle-vector-agent/src
+  git clone https://github.com/jasperan/oracle-vector-agent ~/.oracle-vector-agent/src
 fi
 ```
 
