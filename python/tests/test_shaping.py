@@ -228,6 +228,21 @@ def test_json_keeps_sibling_fields_and_failing_rows():
     assert "quota exceeded" in out.text and "connection error" in out.text
 
 
+def test_json_shows_a_field_that_only_a_late_row_has():
+    rows = [{"id": i, "status": "paid"} for i in range(80)]
+    rows[53] = {"id": 53, "status": "failed", "error": "card expired"}
+    out = shape(json.dumps(rows, indent=1), tool="bash", command="curl api", intent="Which order failed?")
+    assert "id|status|error" in out.text
+    assert "53|failed|card expired" in out.text
+
+
+def test_json_names_or_counts_the_columns_that_do_not_fit():
+    rows = [{f"c{n}": i for n in range(8)} for i in range(80)]
+    rows[70] = {f"c{n}": 70 for n in range(33)}
+    out = shape(json.dumps(rows, indent=1), tool="bash", command="curl api")
+    assert "More columns: c8, c9, " in out.text and "c27, and 5 more" in out.text
+
+
 def test_ranker_rejected_lines_lose_to_ranked_ones():
     lines = [f"note {i} about something ordinary here" for i in range(200)]
     lines[120] = "the retry budget is seven attempts"

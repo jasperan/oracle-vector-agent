@@ -9,6 +9,7 @@ from .signals import extract_words, failure_strength
 
 MAX_ROWS = 10
 MAX_COLUMNS = 8
+MAX_MORE_COLUMNS = 20
 MIN_ROWS = 3
 _SEARCH_DEPTH = 3
 
@@ -63,17 +64,17 @@ def _side_fields(value: Any, table_path: str) -> str:
 
 
 def _render_table(rows: list[dict[str, Any]], query: str, side: str = "") -> str:
-    columns: list[str] = []
-    for row in rows[:50]:
-        columns.extend(str(key) for key in row if str(key) not in columns)
-    shown = columns[:MAX_COLUMNS]
+    # Every row counts: a field such as `error` is often only on the row that failed.
+    columns = list(dict.fromkeys(str(key) for row in rows for key in row))
+    shown, more = columns[:MAX_COLUMNS], columns[MAX_COLUMNS:]
     indexes = _choose_rows(rows, query)
     out = [f"({len(rows)} rows) {'|'.join(shown)}"]
     out.extend("|".join(_cell(rows[index].get(column)) for column in shown) for index in indexes)
     if len(indexes) < len(rows):
         out.append(f"… [{len(rows) - len(indexes)} rows omitted]")
-    if len(columns) > len(shown):
-        out.append(f"More columns: {', '.join(columns[MAX_COLUMNS:MAX_COLUMNS + 20])}")
+    if more:
+        rest = f", and {len(more) - MAX_MORE_COLUMNS} more" if len(more) > MAX_MORE_COLUMNS else ""
+        out.append(f"More columns: {', '.join(more[:MAX_MORE_COLUMNS])}{rest}")
     if side:
         out.append(f"Other fields: {side}")
     return "\n".join(out)
