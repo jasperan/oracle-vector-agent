@@ -34,7 +34,7 @@ Shorter output is not the same as a smaller bill, so I measured the bill. The sa
 | Time | +9%, unclear | +36%, unclear | +42% |
 | Bugs fixed | all, with and without | all, with and without | all, with and without |
 
-"Unclear" means that 12 runs do not show whether there is a difference at all. It pays off when the agent reads long output whole. Agents often pipe tests through `tail` by themselves, and then little is left to save. Everyday work is less dramatic: from the logs of 19 omp sessions of one developer I estimate [4.6% off the bill](docs/TOKENS.md#what-it-does-to-the-savings), which is not a run with and one without. [All numbers, and how they were measured](#what-it-saves-and-what-it-costs).
+"Unclear" means that 12 runs do not show whether there is a difference at all. It pays off when the agent reads long output whole. Agents often pipe tests through `tail` by themselves, and then little is left to save. Everyday work is less dramatic: from the logs of 19 of my own omp sessions I estimate [4.6% off the bill](docs/TOKENS.md#what-it-does-to-the-savings), which is not a run with and one without. [All numbers, and how they were measured](#what-it-saves-and-what-it-costs).
 
 ## Install
 
@@ -266,7 +266,7 @@ Share of the marked lines that reach the model, and the size of what is shown, o
 | Tool Output Reranker v1 | 67.4% | 21.1% | 53.1% | 38.1% |
 | [Tool Output Reranker](https://huggingface.co/jasperan/tool-output-reranker) v2 (default) | **67.8%** | 21.1% | **61.2%** | 36.3% |
 
-The ranker was trained on other examples of these two datasets, so expect less elsewhere. On 108 results from one developer's private sessions, mostly documents and scripts, the engine keeps 29% of the needed lines in 24% of the space. That is only a little better than chance. [What I measured, and why](docs/PLUGIN-ORACLE.md#what-real-sessions-showed).
+The ranker was trained on other examples of these two datasets, so expect less elsewhere. On 108 results from my own private sessions, mostly documents and scripts, the engine keeps 29% of the needed lines in 24% of the space. That is only a little better than chance. [What I measured, and why](docs/PLUGIN-ORACLE.md#what-real-sessions-showed).
 
 Ranking a long result inside Oracle AI Database takes a median of 1.1 s on a busy machine.
 

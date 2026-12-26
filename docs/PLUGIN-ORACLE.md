@@ -122,7 +122,7 @@ It needs 200 misses (`--minimum` changes that) and downloads about 3 GB for PyTo
 
 Both experiments used the first version of the ranker, `TOOL_OUTPUT_RANKER`, and the line selection of that time.
 
-**Lines the agent opened again.** I rebuilt 305 examples from past omp sessions of one developer: a file or an output that omp had shown shortened, and the lines the agent then opened. About 95% come from omp's own outlines, not from cuts by this engine. The newest quarter of the examples was held out.
+**Lines the agent opened again.** I rebuilt 305 examples from my own past omp sessions: a file or an output that omp had shown shortened, and the lines the agent then opened. About 95% come from omp's own outlines, not from cuts by this engine. The newest quarter of the examples was held out.
 
 | Ranker | Lines kept, 75 held-out examples | Lines kept, public examples | Size of the held-out results |
 | --- | ---: | ---: | ---: |
@@ -133,7 +133,7 @@ The new ranker was rejected. The larger finding is that the default does no bett
 
 So a reopened range is weak evidence of a wrong cut, at least after an outline: the agent often just reads on. Only about 20 examples were shell output or cuts by this engine, too few to say whether those teach more. This is why a new ranker has to win a held-out comparison before it is used.
 
-**Labelled outputs.** So I took 424 shell outputs and file reads from the same developer's sessions, each with the question the ranker would have seen, and Claude Opus marked the lines the agent needed. 40 outputs were labelled twice, by separate agents: they agreed on whether specific lines were needed in 37, and in the 27 where both marked lines, those overlapped at F1 0.86 (chance: 0.26). That shows consistent labels, not correct ones; no person has checked them. In 360 outputs specific lines were needed, 61 were needed almost whole, and 3 not at all. The newest 108 of the 360 were held out.
+**Labelled outputs.** So I took 424 shell outputs and file reads from my own sessions, each with the question the ranker would have seen, and Claude Opus marked the lines the agent needed. 40 outputs were labelled twice, by separate agents: they agreed on whether specific lines were needed in 37, and in the 27 where both marked lines, those overlapped at F1 0.86 (chance: 0.26). That shows consistent labels, not correct ones; no person has checked them. In 360 outputs specific lines were needed, 61 were needed almost whole, and 3 not at all. The newest 108 of the 360 were held out.
 
 | In the whole engine, 108 held-out outputs | Needed lines kept | Size |
 | --- | ---: | ---: |
@@ -147,7 +147,7 @@ So a reopened range is weak evidence of a wrong cut, at least after an outline: 
 
 **What changed since.** The engine now gives most of the space to the passages the ranker rates best, which raises that limit from 37.7% to 44.0%. The ranker's second version sees four lines on each side of a line and the heading or block it stands under. On the same 108 outputs the engine now keeps 28.8% of the needed lines, at the same size.
 
-This is one developer's work, mostly on documents, scripts, and videos. The labels are not published, because they contain private tool output.
+This is my own work, mostly on documents, scripts, and videos. The labels are not published, because they contain private tool output.
 
 ### How the default was trained
 

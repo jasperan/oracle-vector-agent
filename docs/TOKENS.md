@@ -26,7 +26,7 @@ In Python, pass `model="..."` to `shape`, `read_artifact`, `compact`, or `make_p
 
 ## How the sizes were measured
 
-**Data.** 826 omp session logs of one developer, changed in the 7 days before 25 December 2026, with records from 24 November on. They are mostly coding sessions: source code, command output, and search results. No public dataset was used, and the logs are not published because they hold private work.
+**Data.** 826 of my own omp session logs, changed in the 7 days before 25 December 2026, with records from 24 November on. They are mostly coding sessions: source code, command output, and search results. No public dataset was used, and the logs are not published because they hold private work.
 
 **Method.** Providers report how many tokens each request held. When only tool results came between two replies, the growth is the size of those results:
 
@@ -76,6 +76,6 @@ These are estimates, not a run with and one without. They were worked out from t
 
 ## Limits
 
-- One developer's sessions. Other languages and other kinds of output can differ by more than the errors above.
+- Only my own sessions. Other languages and other kinds of output can differ by more than the errors above.
 - GPT and Claude Fable were measured in 7 and 6 sessions only. Gemini and Qwen were not measured.
 - Events recorded before this change keep their old counts, so totals over all sessions mix both.
