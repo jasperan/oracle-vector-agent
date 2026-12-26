@@ -25,7 +25,7 @@
 
 This project prints every test, with `-v`. Without it the same report is 7,086 characters, and 5,584 reach the model.
 
-Shorter output is not the same as a smaller bill, so we measured the bill. The same bug-fixing task with and without the plugin, medians of 12 runs each:
+Shorter output is not the same as a smaller bill, so I measured the bill. The same bug-fixing task with and without the plugin, medians of 12 runs each:
 
 | | Told to read the whole report | Left to work its own way | Short files |
 | --- | ---: | ---: | ---: |
@@ -34,7 +34,7 @@ Shorter output is not the same as a smaller bill, so we measured the bill. The s
 | Time | +9%, unclear | +36%, unclear | +42% |
 | Bugs fixed | all, with and without | all, with and without | all, with and without |
 
-"Unclear" means that 12 runs do not show whether there is a difference at all. It pays off when the agent reads long output whole. Agents often pipe tests through `tail` by themselves, and then little is left to save. Everyday work is less dramatic: from the logs of 19 omp sessions of one developer we estimate [4.6% off the bill](docs/TOKENS.md#what-it-does-to-the-savings), which is not a run with and one without. [All numbers, and how they were measured](#what-it-saves-and-what-it-costs).
+"Unclear" means that 12 runs do not show whether there is a difference at all. It pays off when the agent reads long output whole. Agents often pipe tests through `tail` by themselves, and then little is left to save. Everyday work is less dramatic: from the logs of 19 omp sessions of one developer I estimate [4.6% off the bill](docs/TOKENS.md#what-it-does-to-the-savings), which is not a run with and one without. [All numbers, and how they were measured](#what-it-saves-and-what-it-costs).
 
 ## Install
 
@@ -217,9 +217,9 @@ When a failure goes away, the code change that came before it is stored as its f
 
 ## What it saves, and what it costs
 
-It pays off when the agent would read long output whole. When it filters the output itself, we could not show a saving, and the plugin adds steps and time.
+It pays off when the agent would read long output whole. When it filters the output itself, I could not show a saving, and the plugin adds steps and time.
 
-pi with `deepseek-v4.1-flash` had to find and fix 9 bugs in a small invented invoicing project with 463 tests, without touching the tests. We ran five versions of that task, 12 times with the plugin and 12 times without, 120 runs in all. Every run fixed every bug and left the tests alone.
+pi with `deepseek-v4.1-flash` had to find and fix 9 bugs in a small invented invoicing project with 463 tests, without touching the tests. I ran five versions of that task, 12 times with the plugin and 12 times without, 120 runs in all. Every run fixed every bug and left the tests alone.
 
 | Median change with the plugin (95% interval) | Tool output | Cost | Time |
 | --- | ---: | ---: | ---: |
@@ -266,7 +266,7 @@ Share of the marked lines that reach the model, and the size of what is shown, o
 | Tool Output Reranker v1 | 67.4% | 21.1% | 53.1% | 38.1% |
 | [Tool Output Reranker](https://huggingface.co/jasperan/tool-output-reranker) v2 (default) | **67.8%** | 21.1% | **61.2%** | 36.3% |
 
-The ranker was trained on other examples of these two datasets, so expect less elsewhere. On 108 results from one developer's private sessions, mostly documents and scripts, the engine keeps 29% of the needed lines in 24% of the space. That is only a little better than chance. [What we measured, and why](docs/PLUGIN-ORACLE.md#what-real-sessions-showed).
+The ranker was trained on other examples of these two datasets, so expect less elsewhere. On 108 results from one developer's private sessions, mostly documents and scripts, the engine keeps 29% of the needed lines in 24% of the space. That is only a little better than chance. [What I measured, and why](docs/PLUGIN-ORACLE.md#what-real-sessions-showed).
 
 Ranking a long result inside Oracle AI Database takes a median of 1.1 s on a busy machine.
 
@@ -303,7 +303,7 @@ To use only the ranker, in your own SQL, one command loads it into a new local c
 uv run https://huggingface.co/jasperan/tool-output-reranker/resolve/main/install.py
 ```
 
-It can also be trained on your own misses, on your machine, with `ranker train`. In our tests that did not give a better ranker yet, and it switches only if it does. [How it works and how to turn it off](docs/PLUGIN-ORACLE.md#train-on-your-own-misses).
+It can also be trained on your own misses, on your machine, with `ranker train`. In my tests that did not give a better ranker yet, and it switches only if it does. [How it works and how to turn it off](docs/PLUGIN-ORACLE.md#train-on-your-own-misses).
 
 ## Commands
 
