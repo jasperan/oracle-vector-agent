@@ -16,17 +16,15 @@ import {
   inputPrice,
   isExcluded,
   isRecord,
-  savingsStatus,
   savingsText,
   stringField,
   type Operation,
-  type Savings,
+  type SavingsReport,
   type ShapeContext,
   type ShapeOutcome,
   type ToolResult,
 } from "../shared/worker.ts";
 
-const STATUS_KEY = "oracle-vector-agent";
 // Ranking a larger output would not finish within a hook's time budget.
 const MAX_SPILL_BYTES = 4_000_000;
 
@@ -60,18 +58,6 @@ function sharedWorker(): VectorAgentWorker {
   return worker;
 }
 
-/** Runs beside the session: a tool result never waits for the status bar. */
-async function showSavings(ctx: ExtensionContext, measured?: (session: Savings) => void): Promise<void> {
-  if (!ctx.hasUI && !measured) return;
-  try {
-    const report = await sharedWorker().savings(ctx.sessionManager.getSessionId());
-    measured?.(report.session);
-    if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, savingsStatus(report));
-  } catch {
-    // Oracle is unavailable, or the session has ended.
-  }
-}
-
 /**
  * The After Hours viewer draws database activity from two kinds of session
  * entries. They hold IDs, fixed words, and sizes. The model never sees them.
@@ -85,14 +71,16 @@ function afterHours(pi: ExtensionAPI, ctx: ExtensionContext) {
     onOperation: (operation: Operation) => append("oracledb", operation),
     /** `shown` is what the model would have read without the cut. */
     shaped(callId: string, outcome: ShapeOutcome, length: number, shown: number): void {
-      if (!sharedWorker().afterHours) return void showSavings(ctx);
+      if (!sharedWorker().afterHours) return;
       const originalTokens = Math.round((outcome.in_tokens * Math.min(shown, length)) / length);
       const savedTokens = Math.max(0, originalTokens - outcome.out_tokens);
-      void showSavings(ctx, ({ in_tokens, saved_tokens }) => {
+      const measured = ({ session: { in_tokens, saved_tokens } }: SavingsReport) => {
         const saved = Math.max(0, saved_tokens);
         const reduction = saved ? (100 * saved) / in_tokens : null;
         append("vector-reduction", { session, reduction, saved, callId, originalChars: shown, originalTokens, savedTokens });
-      });
+      };
+      // Runs beside the session. It fails when Oracle is unavailable or the session has ended.
+      sharedWorker().savings(session).then(measured, () => {});
     },
   };
 }
@@ -115,7 +103,6 @@ function countRecall(event: ToolResultEvent, ctx: ExtensionContext): void {
   const ref = range && /^\d+-\d+$/.test(range) ? `${shaped.artifact}:${range}` : shaped.artifact;
   const { length } = contentText(event.content);
   sharedWorker().recordRecall(ref, length, sessionId, inputPrice(ctx.model), stringField(ctx.model, "id"));
-  void showSavings(ctx);
 }
 
 /** Agents open a cut file again by asking `read` for a line range, which stays as it is. */
@@ -218,7 +205,6 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
   pi.on("session_start", (_event, ctx) => {
     if (ctx.agent.kind !== "main" || leftAlone(ctx)) return;
     sharedWorker().warm();
-    void showSavings(ctx);
   });
 
   pi.on("session_shutdown", (_event, ctx) => {
@@ -285,8 +271,21 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
     return { content: [{ type: "text", text }, ...others] };
   });
 
+  async function showStats(ctx: ExtensionContext): Promise<void> {
+    try {
+      ctx.ui.notify(savingsText(await sharedWorker().savings(ctx.sessionManager.getSessionId())), "info");
+    } catch (error) {
+      ctx.ui.notify(`Oracle Vector Agent is unavailable: ${String(error)}`, "warning");
+    }
+  }
+
+  pi.registerCommand("ova-stats", {
+    description: "Show the tokens and cost Oracle Vector Agent saved, in this session and in total",
+    handler: (_args, ctx) => showStats(ctx),
+  });
+
   pi.registerCommand("oracle-vector-agent", {
-    description: "Show the tokens and cost saved; off: leave tool results alone and store nothing until omp restarts; on: resume",
+    description: "off: leave tool results alone and store nothing until omp restarts; on: resume; without either, show the savings",
     handler: async (args, ctx) => {
       const state = args.trim();
       if (state === "on" || state === "off") paused = state === "off";
@@ -295,15 +294,10 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
         return;
       }
       if (paused) {
-        ctx.ui.setStatus(STATUS_KEY, undefined);
         ctx.ui.notify("Oracle Vector Agent is off. /oracle-vector-agent on resumes it.", "info");
         return;
       }
-      try {
-        ctx.ui.notify(savingsText(await sharedWorker().savings(ctx.sessionManager.getSessionId())), "info");
-      } catch (error) {
-        ctx.ui.notify(`Oracle Vector Agent is unavailable: ${String(error)}`, "warning");
-      }
+      await showStats(ctx);
     },
   });
 }

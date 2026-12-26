@@ -249,11 +249,12 @@ test("Cline: shapes each entry of a batched result", oracle, async () => {
 async function ompSession(prompt, cwd = process.cwd()) {
   const handlers = new Map();
   const { default: extension } = await import("../omp/extension.ts");
-  let command;
+  const commands = new Map();
   const entries = [];
+  const shown = [];
   extension({
     on: (event, handler) => handlers.set(event, handler),
-    registerCommand: (_name, { handler }) => (command = handler),
+    registerCommand: (name, { handler }) => commands.set(name, handler),
     appendEntry: (type, data) => entries.push([type, data]),
   });
   const folder = mkdtempSync(join(tmpdir(), "ova-omp-"));
@@ -267,8 +268,8 @@ async function ompSession(prompt, cwd = process.cwd()) {
   const assistant = { type: "message", message: { role: "assistant", content: [{ type: "text", text: "Checking ada." }] } };
   const ctx = {
     cwd,
-    hasUI: false,
-    ui: { notify: () => {}, setStatus: () => {} },
+    hasUI: true,
+    ui: { notify: (text) => shown.push(text), setStatus: () => assert.fail("omp keeps its status bar to itself") },
     agent: { kind: "main" },
     model: { id: "claude-test", cost: { input: 0.14 } },
     sessionManager: {
@@ -281,7 +282,9 @@ async function ompSession(prompt, cwd = process.cwd()) {
   return {
     save,
     entries,
-    command: (args) => command(args, ctx),
+    shown,
+    start: () => handlers.get("session_start")({}, ctx),
+    command: (args, name = "oracle-vector-agent") => commands.get(name)(args, ctx),
     saved: (id) => readFileSync(pathOf(id), "utf8"),
     result: (toolName, input, text, extra = {}) =>
       handlers.get("tool_result")(
@@ -387,6 +390,20 @@ test("omp: describes database activity for After Hours, without any content", as
       operation("running"), operation("success"), operation("running"), operation("success"),
       size(log.length, 1000), size(half, 500),
     ]);
+    omp.close();
+  });
+});
+
+test("omp: shows the savings only when asked", async () => {
+  await withWorkerScript(operating(false), async () => {
+    const omp = await ompSession("Why was ada signed out?");
+    omp.start();
+    assert.ok(await omp.result("bash", { command: "cat app.log" }, fixture("app.log")));
+    await new Promise((done) => setTimeout(done, 100));
+    assert.deepEqual(omp.shown, []);
+    await omp.command("", "ova-stats");
+    assert.equal(omp.shown.length, 1);
+    assert.match(omp.shown[0], /This session: 800 tokens saved, 80%.*\nAll time: 800 tokens saved/);
     omp.close();
   });
 });
