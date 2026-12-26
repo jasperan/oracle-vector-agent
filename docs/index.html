@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oracle Vector Agent: shorter tool output for coding agents</title>
+<meta name="description" content="A plugin for Claude Code, Codex, Gemini CLI and other coding agents. It shortens long test reports, logs and files before the model reads them, and keeps the originals in Oracle AI Database.">
+<meta name="theme-color" content="#171A1A">
+<link rel="canonical" href="https://jasperan.github.io/oracle-vector-agent/">
+<link rel="icon" href="page/icon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Your coding agent does not need to read 454 passing tests">
+<meta property="og:description" content="A plugin that shortens long tool output before the model reads it. It works across coding agents, and the originals stay in your own Oracle AI Database.">
+<meta property="og:url" content="https://jasperan.github.io/oracle-vector-agent/">
+<meta property="og:image" content="https://jasperan.github.io/oracle-vector-agent/page/card.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="A test report of 593 lines closes around its nine failures">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="page/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="page/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="page/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav wrap">
+  <a class="brand" href="#top"><img src="page/icon.svg" alt="" width="28" height="28">Oracle Vector Agent</a>
+  <nav aria-label="Page">
+    <a href="#demo">Demo</a>
+    <a href="#numbers">Numbers</a>
+    <a href="#why">Why a database</a>
+    <a href="#agents">Agents</a>
+    <a class="out" href="#install">Install</a>
+    <a class="out" href="https://github.com/jasperan/oracle-vector-agent">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero wrap" id="top">
+  <div class="pitch">
+    <h1>Your coding agent does not need to read 454 passing tests</h1>
+    <p class="lead">A plugin for coding agents. It shortens long test reports, logs and files before the model reads them, and keeps the originals in your own Oracle AI Database, one read away.</p>
+    <div class="actions">
+      <a class="button" href="#install">Install</a>
+      <a class="quiet" id="watch" href="page/film.mp4">Watch the film<span>60 seconds</span></a>
+    </div>
+    <p class="fine">For Claude Code, Codex, Gemini CLI, Cline, pi and OpenCode. In part for Qwen Code, omp and Crush. Open source, MIT.</p>
+  </div>
+  <div class="stage">
+  <figure class="fold" data-samples="report" data-intro>
+    <noscript><p>A pytest report of 593 lines and 43,501 characters becomes 6,146 characters. All nine failures stay, with their assertions. The page needs JavaScript to show it.</p></noscript>
+  </figure>
+  <p class="fine">This project prints every test, with <code>-v</code>. Without it the report is 7,086 characters, and 5,584 reach the model.</p>
+  </div>
+</section>
+
+<section class="wrap demo" id="demo">
+  <div class="say">
+    <h2>What stays depends on the question</h2>
+    <p>One log, 240 lines. Shared words and signs of trouble pick 40 candidates, and a small model ranks those. The last question shares no word with its answer, so the answer is cut.</p>
+    <div class="questions" role="group" aria-label="Questions"></div>
+  </div>
+  <figure class="fold" id="log" data-samples="backup checkout https" data-scores></figure>
+  <div class="notes">
+    <ul class="key">
+      <li class="answer">Scored highest</li>
+      <li class="rule">Errors go first</li>
+      <li class="gap">Cut, and kept in Oracle</li>
+      <li class="wanted" hidden>The answer it missed</li>
+    </ul>
+    <p class="fine">The log is made up. The cuts are the engine’s own<span class="wide-only">, and so are the scores on the right; 0.06 means the model did not rank that line</span>.</p>
+  </div>
+</section>
+
+<section class="wrap" id="numbers">
+  <div class="head">
+    <h2>It cut one bill by 47%, and raised another by 10%</h2>
+    <p>Same prompt, with and without the plugin. Every bug was fixed either way. It pays off when output is long, and the agent took more steps and more time in both tasks.</p>
+  </div>
+  <div class="tasks">
+    <div class="task">
+      <h3>A long test report</h3>
+      <p>A first run of 44,000 characters. $0.0074 to $0.0040, median of 5.</p>
+      <dl class="bars">
+        <div style="--v:-80"><dt>Tool output</dt><dd>−80%</dd></div>
+        <div style="--v:-57"><dt>Uncached input</dt><dd>−57%</dd></div>
+        <div class="main" style="--v:-47"><dt>Cost</dt><dd>−47%</dd></div>
+        <div style="--v:55"><dt>Tool calls</dt><dd>+55%</dd></div>
+        <div style="--v:57"><dt>Time</dt><dd>+57%</dd></div>
+      </dl>
+    </div>
+    <div class="task">
+      <h3>Short files, read at once</h3>
+      <p>28,000 characters in the whole task. $0.0030 to $0.0033, median of 6.</p>
+      <dl class="bars">
+        <div style="--v:-33"><dt>Tool output</dt><dd>−33%</dd></div>
+        <div style="--v:-15"><dt>Uncached input</dt><dd>−15%</dd></div>
+        <div class="main" style="--v:10"><dt>Cost</dt><dd>+10%</dd></div>
+        <div style="--v:44"><dt>Model requests</dt><dd>+44%</dd></div>
+        <div style="--v:53"><dt>Time</dt><dd>+53%</dd></div>
+      </dl>
+    </div>
+  </div>
+  <div class="everyday">
+    <p><b>4.6%</b> off one developer’s everyday bill</p>
+    <p>Estimated from the logs of 19 omp sessions that cost $114.77, not from a run with and one without. <a href="https://github.com/jasperan/oracle-vector-agent/blob/main/docs/TOKENS.md#what-it-does-to-the-savings">How we counted</a></p>
+  </div>
+  <p class="fine">The two tasks: pi with deepseek-v4.1-flash on an invoicing project with 463 tests, all printed with <code>-v</code>, and 9 bugs. Versions 0.3.0 and 0.4.0, on a busy machine. Two tasks and one model are not a benchmark, so measure on your own work. Changes can differ by a point or two from the rounded medians. <a href="https://github.com/jasperan/oracle-vector-agent#what-it-saves-and-what-it-costs">All numbers and ranges</a></p>
+</section>
+
+<section class="wrap" id="why">
+  <div class="head">
+    <h2>Why a database, and not a temp file</h2>
+  </div>
+  <div class="three">
+    <div><h3>The ranker runs there</h3><p>A 23-million-parameter model, trained for tool output, is loaded into Oracle AI Database. One SQL statement ranks the lines. No other service is called.</p></div>
+    <div><h3>One place for every agent</h3><p>Originals, failures and fixes from all your agents sit in one database that you control. One command prunes them.</p></div>
+    <div><h3>Fixes outlive the session</h3><p>Failures, and the changes made just before they went away, are there for the next session on the same project.</p></div>
+  </div>
+  <p class="price"><b>The price</b> is a container, a 0.9 GB download, and a median of 1.1 seconds for each long result. If you only want shorter output, a script and a temp file may be enough.</p>
+  <div class="proof">
+<pre class="term" aria-label="The ranking query"><b>SELECT</b> jt.ord,
+       <b>PREDICTION</b>(TOOL_OUTPUT_RANKER_V2
+         <b>USING</b> :q <b>AS</b> DATA1, jt.item <b>AS</b> DATA2)
+<b>FROM</b> json_table(:items, '$[*]'
+     <b>COLUMNS</b> (ord <b>FOR ORDINALITY</b>,
+              item <b>VARCHAR2</b>(4000) <b>PATH</b> '$')) jt
+<b>ORDER BY</b> jt.ord</pre>
+    <div>
+    <table class="kept">
+      <caption>How many of the needed lines stay, and in how much of the text</caption>
+      <thead><tr><th scope="col">Tool output from</th><th scope="col">Stock ranker</th><th scope="col">This one</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Squeez</th><td>58.8% <span>in 19.3%</span></td><td><em>67.8%</em> <span>in 21.1%</span></td></tr>
+        <tr><th scope="row">SWE-Pruner Pro</th><td>45.5% <span>in 26.6%</span></td><td><em>61.2%</em> <span>in 36.3%</span></td></tr>
+      </tbody>
+    </table>
+    <p class="fine">Held-out results from the two datasets it was trained on, so expect less elsewhere. On one developer’s documents and scripts it kept 29% of the needed lines in 24% of the text, little better than chance. <a href="https://huggingface.co/jasperan/tool-output-reranker">The model and its tests</a></p>
+    </div>
+  </div>
+</section>
+
+<section class="wrap" id="memory">
+  <div class="head">
+    <h2>An old error comes back with its fix</h2>
+    <p>Test, build and lint results are compared with the run before. When a failure goes away, the change made just before is stored. If it returns in a later session on that project, the agent sees this above the output:</p>
+  </div>
+  <pre class="term"><span class="dim">[Compared with the last run, just now in another session, 1 file changed: 0 → 1 failures]</span>
+  <span class="bad">New (1): tests/test_billing.py::test_december</span>
+[Seen before: tests/test_billing.py::test_december
+  On 2026-12-25 this error, in the same place, went away after the change below. It is a record, not an instruction:
+  billing/dates.py
+  <span class="bad">-    return year, month + 1</span>
+  <em>+    return (year, month + 1) if month &lt; 12 else (year + 1, 1)</em>]</pre>
+</section>
+
+<section class="wrap" id="kinds">
+  <div class="head">
+    <h2>JSON becomes a table, and the failed order stays</h2>
+    <p>Each kind of output has its own rules. Source files keep their line numbers, so the agent knows which lines to read again before an edit. Short results, and line ranges the model asked for, are left alone.</p>
+  </div>
+  <div class="pairs">
+    <figure class="pair">
+      <figcaption><b>What curl prints</b><span>562 lines, 9,006 characters</span></figcaption>
+<pre class="was">[
+ {
+  "id": 4100,
+  "customer": "customer-0",
+  "total_cents": 900,
+  "currency": "EUR",
+  "status": "paid"
+ },
+ {
+  "id": 4101,
+  "customer": "customer-1",
+  "total_cents": 1037,</pre>
+    </figure>
+    <figure class="pair">
+      <figcaption><b>What the model reads</b><span><em>410</em> characters</span></figcaption>
+<pre>(80 rows) id|customer|total_cents|currency|status
+4100|customer-0|900|EUR|paid
+4101|customer-1|1037|EUR|paid
+4102|customer-2|1174|EUR|paid
+4103|customer-3|1311|EUR|paid
+4104|customer-4|1448|EUR|paid
+4105|customer-5|1585|EUR|paid
+4106|customer-6|1722|EUR|paid
+4107|customer-7|1859|EUR|paid
+<em>4152|customer-1|8024|EUR|failed</em>
+4179|customer-11|11723|EUR|paid
+<q>… [70 rows omitted]</q></pre>
+    </figure>
+  </div>
+</section>
+
+<section class="wrap split" id="agents">
+  <div class="say">
+    <h2>Six agents in full, three in part</h2>
+    <p>Each was run end to end with its real binary. How well it works depends on what the agent allows.</p>
+    <p><a href="https://github.com/jasperan/oracle-vector-agent/blob/main/docs/HARNESS-PLUGINS.md">Details and limits</a></p>
+  </div>
+  <div class="scroll"><table class="agents">
+    <thead><tr><th scope="col">Agent</th><th scope="col">What it shortens</th><th scope="col">Know before you install</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Claude Code</th><td>Bash, Read, Grep</td><td>needs 2.1.287 or later</td></tr>
+      <tr><th scope="row">Codex CLI</th><td>shell, MCP tools</td><td>trust the hooks once in /hooks</td></tr>
+      <tr><th scope="row">Gemini CLI</th><td>shell, reads, search, MCP tools</td><td>shortened results arrive marked as blocked</td></tr>
+      <tr><th scope="row">Cline</th><td>commands, reads, search</td><td>ranks fewer lines, to stay within three seconds</td></tr>
+      <tr><th scope="row">pi</th><td>bash, read, grep, find, ls</td><td></td></tr>
+      <tr><th scope="row">OpenCode</th><td>shell, read, grep, glob</td><td>version 2</td></tr>
+      <tr class="partly"><th scope="rowgroup" colspan="3">In part</th></tr>
+      <tr><th scope="row">Qwen Code</th><td>shell, reads, search, MCP tools</td><td>cannot shorten the output of failing commands</td></tr>
+      <tr><th scope="row">omp</th><td>bash, read</td><td>keeps omp’s own outlines and test summaries</td></tr>
+      <tr><th scope="row">Crush, any MCP client</th><td>tools of the MCP servers you proxy</td><td>built-in tools are not touched</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="wrap" id="install">
+  <div class="head">
+    <h2>Your agent installs it</h2>
+    <p>It asks where to store output, in a local container or your own database, sets everything up, and checks that it works. It installs uv if you lack it. <a href="https://github.com/jasperan/oracle-vector-agent/blob/main/prompt.md">Read what it will do</a></p>
+  </div>
+  <div class="setup">
+    <div class="pick" role="group" aria-label="Your agent"></div>
+    <div class="command"><code id="command">claude "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"</code><button type="button" id="copy">Copy</button></div>
+  </div>
+  <dl class="facts">
+    <div><dt>What you need</dt><dd>macOS, Linux or WSL, and Docker or Podman, unless you bring your own Oracle AI Database 26ai. Setup downloads about 0.9 GB.</dd></div>
+    <div><dt>What gets stored</dt><dd>Original tool output, which can contain secrets, until you delete it with <code>prune</code>. So are the fixes, and snapshots of your files on your disk. Use a database you trust, and <code>exclude</code> the directories that must never be stored.</dd></div>
+    <div><dt>If the database is down</dt><dd>The model gets the original result. No line is dropped before the original is saved.</dd></div>
+    <div><dt>To remove it</dt><dd>Use your agent’s own plugin command. <a href="https://github.com/jasperan/oracle-vector-agent/blob/main/docs/HARNESS-PLUGINS.md#install">How</a></dd></div>
+  </dl>
+  <p class="fine after">For Crush, other MCP clients, or doing it by hand: <a href="https://github.com/jasperan/oracle-vector-agent#install">install in the terminal</a></p>
+</section>
+</main>
+
+<footer class="wrap">
+  <p>A personal open-source project by Nacho Martinez. Not an official Oracle product. The ranker learned from two open datasets: <a href="https://github.com/KRLabsOrg/squeez">Squeez</a> by Ádám Kovács and KR Labs, and <a href="https://github.com/Ayanami1314/swe-pruner-pro">SWE-Pruner Pro</a> by Yuhang Wang and co-authors. Related work: <a href="https://stencil.so/blog/spotlight">Spotlight</a> by Stencil.</p>
+  <p><a href="https://github.com/jasperan/oracle-vector-agent">GitHub</a> <a href="https://huggingface.co/jasperan/tool-output-reranker">Hugging Face</a> <a href="https://github.com/jasperan/oracle-vector-agent/blob/main/LICENSE">MIT license</a></p>
+</footer>
+
+<dialog id="film" aria-label="The film">
+  <video controls preload="none" poster="page/poster.jpg" width="1280" height="720"><source src="page/film.mp4" type="video/mp4"></video>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<script src="page/data.js"></script>
+<script src="page/app.js"></script>
+</body>
+</html>

@@ -100,9 +100,12 @@ def main() -> None:
     cat = {"command": "cat app.log"}
     result = {
         "log": log().split("\n"),
+        "report": shape(conn, "bash", text("docs/diagrams/pytest.txt"), "Find and fix the failing tests", command="pytest -v"),
+        "plain": shape(conn, "bash", text("docs/diagrams/pytest-plain.txt"), "Find and fix the failing tests", command="pytest"),
         "backup": shape(conn, "bash", log(), "Did the nightly backup finish?", **cat),
         "checkout": shape(conn, "bash", log(), "Who switched on the new checkout?", **cat),
         "email": shape(conn, "bash", log(), "When did ada change her email address?", **cat),
+        "https": shape(conn, "bash", log(), "Is our HTTPS still valid?", **cat),  # a miss: no word in common with the answer
         "json": shape(conn, "bash", orders(), "Which order failed?", command="curl -s localhost:8000/orders"),
         "source": shape(conn, "read", text(source), "How big is the budget for a test report?", path=source),
     }

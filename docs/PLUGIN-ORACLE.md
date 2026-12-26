@@ -84,7 +84,7 @@ The default ranker comes from Hugging Face at a fixed commit, as a ready ONNX fi
 
 ### Which ranker keeps the right lines
 
-These are the measurements from when version 0.4 was built, with the ranker's first version and the line selection of that time. [Current results](../README.md#which-lines-the-ranker-keeps) are in the README, and the ranker alone is compared with other models on [its model card](https://huggingface.co/jasperan/tool-output-reranker#results).
+These are the measurements from when version 0.4 was built, with the ranker's first version and the line selection of that time. [Current results](../README.md#how-well-it-picks) are in the README, and the ranker alone is compared with other models on [its model card](https://huggingface.co/jasperan/tool-output-reranker#results).
 
 Measured on the 464 examples of the [Squeez](https://huggingface.co/datasets/KRLabsOrg/tool-output-extraction-swebench) test split ([paper](https://arxiv.org/abs/2604.04979)) that the engine shortens. Each has tool output from a coding task and the lines that answer a question marked.
 

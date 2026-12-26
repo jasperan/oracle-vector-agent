@@ -4,7 +4,7 @@
 # ///
 """Draw the README's pictures from ``example.json``, each for light and dark pages.
 
-    uv run docs/diagrams/draw.py <JetBrainsMono-Regular.woff2> <Geist-Variable.woff2>
+    uv run docs/diagrams/draw.py
 
 Every line, score and count is the engine's own. The fonts (SIL Open Font License)
 are cut down to the letters used and stored in the pictures, because an image on
@@ -16,7 +16,6 @@ import base64
 import io
 import json
 import re
-import sys
 from html import escape
 from pathlib import Path
 
@@ -26,17 +25,20 @@ from fontTools.ttLib import TTFont
 HERE = Path(__file__).parent
 DATA = json.loads((HERE / "example.json").read_text(encoding="utf-8"))
 LOG: list[str] = DATA["log"]
-MONO, SANS = Path(sys.argv[1]), Path(sys.argv[2])
+REPORT = (HERE / "pytest.txt").read_text(encoding="utf-8").rstrip("\n").split("\n")
+FONTS = HERE.parent / "page/fonts"
+MONO, SANS = FONTS / "JetBrainsMono-Regular.woff2", FONTS / "Geist-Variable.woff2"
 
 THEMES = {
     "dark": {"ink": "#F0F3F3", "muted": "#9FB0B4", "faint": "#33454A", "panel": "#0E1314", "edge": "#2C3B40",
-             "answer": "#EBCA97", "rule": "#F0745F", "beside": "#74B6CD", "db": "#74B6CD", "wash": "0.13"},
+             "answer": "#EBCA97", "rule": "#F0745F", "beside": "#74B6CD", "db": "#74B6CD", "stripe": "#3A5963", "wash": "0.13"},
     "light": {"ink": "#1A2022", "muted": "#5A696D", "faint": "#CBD5D7", "panel": "#F8FAFA", "edge": "#D5DEDF",
-              "answer": "#9A6412", "rule": "#C23B27", "beside": "#1F718E", "db": "#1F718E", "wash": "0.11"},
+              "answer": "#9A6412", "rule": "#C23B27", "beside": "#1F718E", "db": "#1F718E", "stripe": "#A9BFC5", "wash": "0.11"},
 }
 KINDS = ("answer", "rule", "beside")
 MARKER = re.compile(r"… \[lines (\d+)-(\d+) omitted")
 SECONDS = 15
+START = 6  # the loop begins with the finished picture, so that nobody meets an empty one
 
 
 def font(path: Path, name: str, text: str, weight: int | None = None) -> str:
@@ -61,6 +63,13 @@ def reasons(case: str) -> dict[int, str]:
     scores = DATA[case]["scores"]
     kept = {n: "answer" if scores[n - 1] >= 0.5 else "beside" for why in ("answer", "beside") for n in DATA[case][why]}
     kept |= dict.fromkeys(DATA[case]["rule"], "rule")
+    cursor = 1
+    for text in DATA[case]["out"].split("\n"):
+        if found := MARKER.match(text):
+            cursor = int(found[2]) + 1
+        elif cursor <= len(LOG) and text == LOG[cursor - 1]:
+            kept.setdefault(cursor, "beside")  # a gap so short that the engine printed the line itself
+            cursor += 1
     main = [n for n, why in kept.items() if why != "beside"]
     assert case != "backup" or all(min(abs(n - m) for m in main) <= 4 for n in kept)
     return dict(sorted(kept.items()))
@@ -140,7 +149,7 @@ def one_tool_call(theme: str) -> None:
     end = (len(LOG) - 1) * pitch
     scan, fly = 1.1, 2.4  # seconds: judging starts, kept lines start to move
     p.css.append(
-        f".k{{animation:{SECONDS}s linear infinite both}}"
+        f".k{{animation:{SECONDS}s linear calc(var(--d,0s) - {START}s) infinite both}}"
         # Reveal the log from the top, as a terminal prints it.
         f"@keyframes print{{0%,{percent(0.3)}{{transform:scaleY(0)}}{percent(1.0)},{percent(14.4)}{{transform:scaleY(1)}}{percent(14.7)},100%{{transform:scaleY(0)}}}}"
         f"@keyframes sweep{{0%,{percent(scan)}{{transform:translateY(0);opacity:0}}{percent(scan + 0.1)}{{opacity:1}}{percent(scan + 1.2)}{{transform:translateY({end:.0f}px);opacity:1}}{percent(scan + 1.4)},100%{{transform:translateY({end:.0f}px);opacity:0}}}}"
@@ -161,7 +170,7 @@ def one_tool_call(theme: str) -> None:
     p.body.append("</g>")
     for n, reason in why.items():
         delay = 1.1 * (n - 1) / len(LOG)
-        p.rect(left, round(top + (n - 1) * pitch, 2), len(LOG[n - 1]) * 3, round(pitch * 0.8, 2), c[reason], extra=f'class="k" style="animation-name:mark;animation-delay:{delay:.2f}s"')
+        p.rect(left, round(top + (n - 1) * pitch, 2), len(LOG[n - 1]) * 3, round(pitch * 0.8, 2), c[reason], extra=f'class="k" style="animation-name:mark;--d:{delay:.2f}s"')
     p.rect(left - 8, top - 1, 212, 2, c["ink"], extra='class="k" style="animation-name:sweep"')
     # Middle: why a line stays.
     x = 258
@@ -186,7 +195,7 @@ def one_tool_call(theme: str) -> None:
         if n:
             start = f"translate({left - (px + 20):.0f}px,{top + (n - 1) * pitch - y + 2:.0f}px) scale(.4,.12)"
             strong = kind == "answer" or n == ERROR
-            p.body.append(f'<g class="k" style="--from:{start};animation-name:fly;animation-delay:{i * 0.012:.2f}s;transform-origin:{px + 20}px {y:.0f}px">')
+            p.body.append(f'<g class="k" style="--from:{start};animation-name:fly;--d:{i * 0.012:.2f}s;transform-origin:{px + 20}px {y:.0f}px">')
             if strong:
                 p.rect(px + 8, y - 13, 530, row, c[kind], r=3, extra=f'opacity="{c["wash"]}"')
             p.text(px + 20, y, words, c[kind] if strong else c["muted"], size, mono=True)
@@ -198,7 +207,7 @@ def one_tool_call(theme: str) -> None:
     p.rect(24, foot, 952, 54, c["panel"], r=10, extra=f'stroke="{c["db"]}" stroke-width="1.5"')
     p.text(46, foot + 34, "Oracle AI Database", c["db"], 17, weight=600)
     p.text(212, foot + 34, f"keeps all {len(LOG)} lines. The model can read any of them back.", c["ink"], 17)
-    p.text(954, foot + 34, f"{case['chars']:,} → {case['out_chars']:,} characters", c["db"], 17, weight=600, anchor="end")
+    p.text(954, foot + 34, f"{case['chars']:,} to {case['out_chars']:,} characters", c["db"], 17, weight=600, anchor="end")
     late()
     p.phone(one_tool_call_phone)
     p.save(f"one-tool-call-{theme}.svg")
@@ -225,7 +234,7 @@ def one_tool_call_phone(p: Picture) -> None:
                 p.text(22, y + 19, "⋮", c["db"], 14, mono=True)
             y += 41
     p.text(8, 340, f"Oracle AI Database keeps all {len(LOG)} lines.", c["db"], 18, weight=600)
-    p.text(8, 363, f"{case['chars']:,} → {case['out_chars']:,} characters", c["ink"], 17)
+    p.text(8, 363, f"{case['chars']:,} to {case['out_chars']:,} characters", c["ink"], 17)
 
 
 NAMES = {58: "ada changed her email", 118: "nightly backup finished", ERROR: "token refresh failed", 163: "new-checkout switched on"}
@@ -278,6 +287,78 @@ def three_questions_phone(p: Picture) -> None:
             p.text(472, y + 27 + i * 24, verdict(case, n, best), c[kind], 17, anchor="end")
 
 
+def stripes(p: Picture, x: float, top: float, wide: float, pitch: float) -> None:
+    """The whole report, one stripe per line, as wide as the line is long."""
+    for color, hot in (("stripe", False), ("rule", True)):
+        path = ""
+        for i, line in enumerate(REPORT):
+            failed = " FAILED  " in line
+            if line.strip() and hot == (failed or line.startswith("E       Assert")):
+                w = round(min(1, len(line) / 80) * wide, 1)
+                path += f"M{x} {top + i * pitch:.2f}h{w:g}v{1.7 if failed else pitch * 0.6:.2f}h-{w:g}z"
+        p.body.append(f'<path fill="{p.c[color]}" d="{path}"/>')
+
+
+def closing(theme: str) -> None:
+    """The README's first picture: a long test report closes around its failures."""
+    c, case = THEMES[theme], DATA["report"]
+    out = case["out"].split("\n")
+    first = out[: next(i for i, line in enumerate(out) if not line)]  # the list of tests, up to the first blank line
+    start = out.index("    def test_split_keeps_every_cent():")
+    summary = next(line for line in out if " failed, " in line)
+    rows = [*first, "    ⋮", *out[start : start + 4], "    ⋮", summary, out[-1]]
+    row, size, top, left, wide, px = 19.6, 12.6, 62, 24, 176, 322
+    high = len(rows) * row + 34
+    pitch = high / len(REPORT)
+    p = Picture(1000, round(top + high + 14), c, f"A test report of {len(REPORT)} lines closes around its nine failures. {case['chars']:,} characters go in, {case['out_chars']:,} reach the model.")
+    p.text(left, 26, "What pytest -v prints", c["ink"], 17, weight=600)
+    p.text(left, 48, f"{case['chars']:,} characters", c["muted"], 15)
+    p.text(px, 26, "What the model reads", c["ink"], 17, weight=600)
+    p.text(px, 48, f"{case['out_chars']:,} characters, with all nine failures and their assertions", c["answer"], 15, weight=600)
+    p.rect(px, top, 1000 - 24 - px, high, c["panel"], r=10, extra=f'stroke="{c["edge"]}" stroke-width="1.5"')
+    line_y = lambda i: top + 30 + i * row  # noqa: E731
+    # Where a stretch of the report went: a band from its place on the left to its lines on the right.
+    def band(a: int, b: int, i: int, j: int, color: str, strength: float) -> None:
+        y0, y1, y2, y3 = top + (a - 1) * pitch, top + b * pitch, line_y(i) - 13.5, line_y(j) + 5.5
+        x0, x1 = left + wide + 4, px
+        mid = (x0 + x1) / 2
+        p.body.append(f'<path d="M{x0} {y0:.1f}C{mid} {y0:.1f} {mid} {y2:.1f} {x1} {y2:.1f}V{y3:.1f}C{mid} {y3:.1f} {mid} {y1:.1f} {x0} {y1:.1f}Z" fill="{color}" opacity="{strength}"/>')
+    failed = [n for n, line in enumerate(REPORT, 1) if " FAILED  " in line]
+    places = [i for i, line in enumerate(rows) if " FAILED  " in line]
+    assert len(failed) == len(places) == 9
+    k = 0
+    while k < 9:
+        j = k
+        while j + 1 < 9 and failed[j + 1] == failed[j] + 1:
+            j += 1
+        band(failed[k], failed[j], places[k], places[j], c["rule"], 0.34)
+        k = j + 1
+    detail = REPORT.index("    def test_split_keeps_every_cent():") + 1
+    band(detail, detail + 3, len(first) + 1, len(first) + 4, c["rule"], 0.34)
+    stripes(p, left, top, wide, pitch)
+    for i, line in enumerate(rows):
+        hot = " FAILED  " in line or line.startswith("E       Assert")
+        color = c["rule"] if hot else c["db"] if line.startswith(("…", "Full")) or "⋮" in line else c["ink"] if line is summary else c["muted"]
+        p.text(px + 18, line_y(i), line, color, size, mono=True)
+    p.phone(closing_phone)
+    p.save(f"closing-{theme}.svg")
+
+
+def closing_phone(p: Picture) -> None:
+    c, case = p.c, DATA["report"]
+    failed = [(n, line.split("::")[1].split()[0]) for n, line in enumerate(REPORT, 1) if " FAILED  " in line]
+    p.text(8, 24, f"{case['chars']:,} characters printed", c["muted"], 17)
+    p.text(8, 49, f"{case['out_chars']:,} reach the model", c["answer"], 20, weight=600)
+    top, high, wide = 62, 192, 70
+    pitch = high / len(REPORT)
+    stripes(p, 8, top, wide, pitch)
+    for i, (n, name) in enumerate(failed):
+        y, at = top + 12 + i * 21.6, top + (n - 0.5) * pitch
+        p.body.append(f'<path d="M82 {at:.1f}C100 {at:.1f} 100 {y - 5:.1f} 118 {y - 5:.1f}" stroke="{c["rule"]}" stroke-width="1.2" fill="none" opacity=".6"/>')
+        p.text(123, y, name, c["rule"], 14.5, mono=True)
+
+
 for name in THEMES:
+    closing(name)
     one_tool_call(name)
     three_questions(name)

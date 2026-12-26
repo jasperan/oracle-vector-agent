@@ -1,0 +1,593 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /home/ada/work/invoicing-service/billing-api-pro/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/ada/work/inv
+configfile: pytest.ini
+plugins: huggingface_hub-2.8.0, anyio-4.16.0, langsmith-0.18.1
+collecting ... collected 463 items
+
+tests/test_dates.py::test_dates_regular[0] PASSED                        [  0%]
+tests/test_dates.py::test_dates_regular[1] PASSED                        [  0%]
+tests/test_dates.py::test_dates_regular[2] PASSED                        [  0%]
+tests/test_dates.py::test_dates_regular[3] PASSED                        [  0%]
+tests/test_dates.py::test_dates_regular[4] PASSED                        [  1%]
+tests/test_dates.py::test_dates_regular[5] PASSED                        [  1%]
+tests/test_dates.py::test_dates_regular[6] PASSED                        [  1%]
+tests/test_dates.py::test_dates_regular[7] PASSED                        [  1%]
+tests/test_dates.py::test_dates_regular[8] PASSED                        [  1%]
+tests/test_dates.py::test_dates_regular[9] PASSED                        [  2%]
+tests/test_dates.py::test_dates_regular[10] PASSED                       [  2%]
+tests/test_dates.py::test_dates_regular[11] PASSED                       [  2%]
+tests/test_dates.py::test_dates_regular[12] PASSED                       [  2%]
+tests/test_dates.py::test_dates_regular[13] PASSED                       [  3%]
+tests/test_dates.py::test_dates_regular[14] PASSED                       [  3%]
+tests/test_dates.py::test_dates_regular[15] PASSED                       [  3%]
+tests/test_dates.py::test_dates_regular[16] PASSED                       [  3%]
+tests/test_dates.py::test_dates_regular[17] PASSED                       [  3%]
+tests/test_dates.py::test_dates_regular[18] PASSED                       [  4%]
+tests/test_dates.py::test_dates_regular[19] PASSED                       [  4%]
+tests/test_dates.py::test_dates_regular[20] PASSED                       [  4%]
+tests/test_dates.py::test_dates_regular[21] PASSED                       [  4%]
+tests/test_dates.py::test_dates_regular[22] PASSED                       [  4%]
+tests/test_dates.py::test_dates_regular[23] PASSED                       [  5%]
+tests/test_dates.py::test_dates_regular[24] PASSED                       [  5%]
+tests/test_dates.py::test_dates_regular[25] PASSED                       [  5%]
+tests/test_dates.py::test_dates_regular[26] PASSED                       [  5%]
+tests/test_dates.py::test_dates_regular[27] PASSED                       [  6%]
+tests/test_dates.py::test_dates_regular[28] PASSED                       [  6%]
+tests/test_dates.py::test_dates_regular[29] PASSED                       [  6%]
+tests/test_dates.py::test_dates_regular[30] PASSED                       [  6%]
+tests/test_dates.py::test_dates_regular[31] PASSED                       [  6%]
+tests/test_dates.py::test_dates_regular[32] PASSED                       [  7%]
+tests/test_dates.py::test_dates_regular[33] PASSED                       [  7%]
+tests/test_dates.py::test_dates_regular[34] PASSED                       [  7%]
+tests/test_dates.py::test_dates_regular[35] PASSED                       [  7%]
+tests/test_dates.py::test_dates_regular[36] PASSED                       [  7%]
+tests/test_dates.py::test_dates_regular[37] PASSED                       [  8%]
+tests/test_dates.py::test_dates_regular[38] PASSED                       [  8%]
+tests/test_dates.py::test_dates_regular[39] PASSED                       [  8%]
+tests/test_dates.py::test_dates_regular[40] PASSED                       [  8%]
+tests/test_dates.py::test_dates_regular[41] PASSED                       [  9%]
+tests/test_dates.py::test_dates_regular[42] PASSED                       [  9%]
+tests/test_dates.py::test_dates_regular[43] PASSED                       [  9%]
+tests/test_dates.py::test_dates_regular[44] PASSED                       [  9%]
+tests/test_dates.py::test_dates_regular[45] PASSED                       [  9%]
+tests/test_dates.py::test_dates_regular[46] PASSED                       [ 10%]
+tests/test_dates.py::test_dates_regular[47] PASSED                       [ 10%]
+tests/test_dates.py::test_dates_regular[48] PASSED                       [ 10%]
+tests/test_dates.py::test_dates_regular[49] PASSED                       [ 10%]
+tests/test_dates.py::test_dates_regular[50] PASSED                       [ 11%]
+tests/test_dates.py::test_dates_regular[51] PASSED                       [ 11%]
+tests/test_dates.py::test_dates_regular[52] PASSED                       [ 11%]
+tests/test_dates.py::test_dates_regular[53] PASSED                       [ 11%]
+tests/test_dates.py::test_dates_regular[54] PASSED                       [ 11%]
+tests/test_dates.py::test_dates_regular[55] PASSED                       [ 12%]
+tests/test_dates.py::test_dates_regular[56] PASSED                       [ 12%]
+tests/test_dates.py::test_dates_regular[57] PASSED                       [ 12%]
+tests/test_dates.py::test_dates_regular[58] PASSED                       [ 12%]
+tests/test_dates.py::test_dates_regular[59] PASSED                       [ 12%]
+tests/test_dates.py::test_dates_regular[60] PASSED                       [ 13%]
+tests/test_dates.py::test_dates_regular[61] PASSED                       [ 13%]
+tests/test_dates.py::test_dates_regular[62] PASSED                       [ 13%]
+tests/test_dates.py::test_dates_regular[63] PASSED                       [ 13%]
+tests/test_dates.py::test_dates_regular[64] PASSED                       [ 14%]
+tests/test_dates.py::test_dates_regular[65] PASSED                       [ 14%]
+tests/test_dates.py::test_dates_regular[66] PASSED                       [ 14%]
+tests/test_dates.py::test_dates_regular[67] PASSED                       [ 14%]
+tests/test_dates.py::test_dates_regular[68] PASSED                       [ 14%]
+tests/test_dates.py::test_dates_regular[69] PASSED                       [ 15%]
+tests/test_dates.py::test_dates_regular[70] PASSED                       [ 15%]
+tests/test_dates.py::test_dates_regular[71] PASSED                       [ 15%]
+tests/test_dates.py::test_dates_regular[72] PASSED                       [ 15%]
+tests/test_dates.py::test_dates_regular[73] PASSED                       [ 15%]
+tests/test_dates.py::test_dates_regular[74] PASSED                       [ 16%]
+tests/test_dates.py::test_dates_regular[75] PASSED                       [ 16%]
+tests/test_dates.py::test_dates_regular[76] PASSED                       [ 16%]
+tests/test_dates.py::test_dates_regular[77] PASSED                       [ 16%]
+tests/test_dates.py::test_dates_regular[78] PASSED                       [ 17%]
+tests/test_dates.py::test_dates_regular[79] PASSED                       [ 17%]
+tests/test_dates.py::test_dates_regular[80] PASSED                       [ 17%]
+tests/test_dates.py::test_dates_regular[81] PASSED                       [ 17%]
+tests/test_dates.py::test_dates_regular[82] PASSED                       [ 17%]
+tests/test_dates.py::test_dates_regular[83] PASSED                       [ 18%]
+tests/test_dates.py::test_dates_regular[84] PASSED                       [ 18%]
+tests/test_dates.py::test_dates_regular[85] PASSED                       [ 18%]
+tests/test_dates.py::test_dates_regular[86] PASSED                       [ 18%]
+tests/test_dates.py::test_dates_regular[87] PASSED                       [ 19%]
+tests/test_dates.py::test_dates_regular[88] PASSED                       [ 19%]
+tests/test_dates.py::test_dates_regular[89] PASSED                       [ 19%]
+tests/test_dates.py::test_dates_regular[90] PASSED                       [ 19%]
+tests/test_dates.py::test_dates_regular[91] PASSED                       [ 19%]
+tests/test_dates.py::test_dates_regular[92] PASSED                       [ 20%]
+tests/test_dates.py::test_dates_regular[93] PASSED                       [ 20%]
+tests/test_dates.py::test_dates_regular[94] PASSED                       [ 20%]
+tests/test_dates.py::test_december_rolls_into_the_next_year FAILED       [ 20%]
+tests/test_dates.py::test_not_yet_due_is_not_negative FAILED             [ 20%]
+tests/test_discounts.py::test_discounts_regular[0] PASSED                [ 21%]
+tests/test_discounts.py::test_discounts_regular[1] PASSED                [ 21%]
+tests/test_discounts.py::test_discounts_regular[2] PASSED                [ 21%]
+tests/test_discounts.py::test_discounts_regular[3] PASSED                [ 21%]
+tests/test_discounts.py::test_discounts_regular[4] PASSED                [ 22%]
+tests/test_discounts.py::test_discounts_regular[5] PASSED                [ 22%]
+tests/test_discounts.py::test_discounts_regular[6] PASSED                [ 22%]
+tests/test_discounts.py::test_discounts_regular[7] PASSED                [ 22%]
+tests/test_discounts.py::test_discounts_regular[8] PASSED                [ 22%]
+tests/test_discounts.py::test_discounts_regular[9] PASSED                [ 23%]
+tests/test_discounts.py::test_discounts_regular[10] PASSED               [ 23%]
+tests/test_discounts.py::test_discounts_regular[11] PASSED               [ 23%]
+tests/test_discounts.py::test_discounts_regular[12] PASSED               [ 23%]
+tests/test_discounts.py::test_discounts_regular[13] PASSED               [ 23%]
+tests/test_discounts.py::test_discounts_regular[14] PASSED               [ 24%]
+tests/test_discounts.py::test_discounts_regular[15] PASSED               [ 24%]
+tests/test_discounts.py::test_discounts_regular[16] PASSED               [ 24%]
+tests/test_discounts.py::test_discounts_regular[17] PASSED               [ 24%]
+tests/test_discounts.py::test_discounts_regular[18] PASSED               [ 25%]
+tests/test_discounts.py::test_discounts_regular[19] PASSED               [ 25%]
+tests/test_discounts.py::test_discounts_regular[20] PASSED               [ 25%]
+tests/test_discounts.py::test_discounts_regular[21] PASSED               [ 25%]
+tests/test_discounts.py::test_discounts_regular[22] PASSED               [ 25%]
+tests/test_discounts.py::test_discounts_regular[23] PASSED               [ 26%]
+tests/test_discounts.py::test_discounts_regular[24] PASSED               [ 26%]
+tests/test_discounts.py::test_discounts_regular[25] PASSED               [ 26%]
+tests/test_discounts.py::test_discounts_regular[26] PASSED               [ 26%]
+tests/test_discounts.py::test_discounts_regular[27] PASSED               [ 26%]
+tests/test_discounts.py::test_discounts_regular[28] PASSED               [ 27%]
+tests/test_discounts.py::test_discounts_regular[29] PASSED               [ 27%]
+tests/test_discounts.py::test_discounts_regular[30] PASSED               [ 27%]
+tests/test_discounts.py::test_discounts_regular[31] PASSED               [ 27%]
+tests/test_discounts.py::test_discounts_regular[32] PASSED               [ 28%]
+tests/test_discounts.py::test_discounts_regular[33] PASSED               [ 28%]
+tests/test_discounts.py::test_discounts_regular[34] PASSED               [ 28%]
+tests/test_discounts.py::test_discounts_regular[35] PASSED               [ 28%]
+tests/test_discounts.py::test_discounts_regular[36] PASSED               [ 28%]
+tests/test_discounts.py::test_discounts_regular[37] PASSED               [ 29%]
+tests/test_discounts.py::test_discounts_regular[38] PASSED               [ 29%]
+tests/test_discounts.py::test_discounts_regular[39] PASSED               [ 29%]
+tests/test_discounts.py::test_discounts_regular[40] PASSED               [ 29%]
+tests/test_discounts.py::test_discounts_regular[41] PASSED               [ 30%]
+tests/test_discounts.py::test_discounts_regular[42] PASSED               [ 30%]
+tests/test_discounts.py::test_discounts_regular[43] PASSED               [ 30%]
+tests/test_discounts.py::test_discounts_regular[44] PASSED               [ 30%]
+tests/test_discounts.py::test_discounts_regular[45] PASSED               [ 30%]
+tests/test_discounts.py::test_discounts_regular[46] PASSED               [ 31%]
+tests/test_discounts.py::test_discounts_regular[47] PASSED               [ 31%]
+tests/test_discounts.py::test_discounts_regular[48] PASSED               [ 31%]
+tests/test_discounts.py::test_discounts_regular[49] PASSED               [ 31%]
+tests/test_discounts.py::test_discounts_regular[50] PASSED               [ 31%]
+tests/test_discounts.py::test_discounts_regular[51] PASSED               [ 32%]
+tests/test_discounts.py::test_discounts_regular[52] PASSED               [ 32%]
+tests/test_discounts.py::test_discounts_regular[53] PASSED               [ 32%]
+tests/test_discounts.py::test_discounts_regular[54] PASSED               [ 32%]
+tests/test_discounts.py::test_discounts_regular[55] PASSED               [ 33%]
+tests/test_discounts.py::test_discounts_regular[56] PASSED               [ 33%]
+tests/test_discounts.py::test_discounts_regular[57] PASSED               [ 33%]
+tests/test_discounts.py::test_discounts_regular[58] PASSED               [ 33%]
+tests/test_discounts.py::test_discounts_regular[59] PASSED               [ 33%]
+tests/test_discounts.py::test_discounts_regular[60] PASSED               [ 34%]
+tests/test_discounts.py::test_discounts_regular[61] PASSED               [ 34%]
+tests/test_discounts.py::test_discounts_regular[62] PASSED               [ 34%]
+tests/test_discounts.py::test_discounts_regular[63] PASSED               [ 34%]
+tests/test_discounts.py::test_discounts_regular[64] PASSED               [ 34%]
+tests/test_discounts.py::test_discounts_regular[65] PASSED               [ 35%]
+tests/test_discounts.py::test_discounts_regular[66] PASSED               [ 35%]
+tests/test_discounts.py::test_discounts_regular[67] PASSED               [ 35%]
+tests/test_discounts.py::test_discounts_regular[68] PASSED               [ 35%]
+tests/test_discounts.py::test_discounts_regular[69] PASSED               [ 36%]
+tests/test_discounts.py::test_discounts_regular[70] PASSED               [ 36%]
+tests/test_discounts.py::test_discounts_regular[71] PASSED               [ 36%]
+tests/test_discounts.py::test_discounts_regular[72] PASSED               [ 36%]
+tests/test_discounts.py::test_discounts_regular[73] PASSED               [ 36%]
+tests/test_discounts.py::test_discounts_regular[74] PASSED               [ 37%]
+tests/test_discounts.py::test_discounts_regular[75] PASSED               [ 37%]
+tests/test_discounts.py::test_discounts_regular[76] PASSED               [ 37%]
+tests/test_discounts.py::test_discounts_regular[77] PASSED               [ 37%]
+tests/test_discounts.py::test_discounts_regular[78] PASSED               [ 38%]
+tests/test_discounts.py::test_discounts_regular[79] PASSED               [ 38%]
+tests/test_discounts.py::test_discounts_regular[80] PASSED               [ 38%]
+tests/test_discounts.py::test_discounts_regular[81] PASSED               [ 38%]
+tests/test_discounts.py::test_discounts_regular[82] PASSED               [ 38%]
+tests/test_discounts.py::test_discounts_regular[83] PASSED               [ 39%]
+tests/test_discounts.py::test_discounts_regular[84] PASSED               [ 39%]
+tests/test_discounts.py::test_discounts_regular[85] PASSED               [ 39%]
+tests/test_discounts.py::test_discounts_regular[86] PASSED               [ 39%]
+tests/test_discounts.py::test_discounts_regular[87] PASSED               [ 39%]
+tests/test_discounts.py::test_discounts_regular[88] PASSED               [ 40%]
+tests/test_discounts.py::test_discounts_regular[89] PASSED               [ 40%]
+tests/test_discounts.py::test_the_top_tier_starts_at_100 FAILED          [ 40%]
+tests/test_discounts.py::test_discounts_compound FAILED                  [ 40%]
+tests/test_invoice.py::test_invoice_regular[0] PASSED                    [ 41%]
+tests/test_invoice.py::test_invoice_regular[1] PASSED                    [ 41%]
+tests/test_invoice.py::test_invoice_regular[2] PASSED                    [ 41%]
+tests/test_invoice.py::test_invoice_regular[3] PASSED                    [ 41%]
+tests/test_invoice.py::test_invoice_regular[4] PASSED                    [ 41%]
+tests/test_invoice.py::test_invoice_regular[5] PASSED                    [ 42%]
+tests/test_invoice.py::test_invoice_regular[6] PASSED                    [ 42%]
+tests/test_invoice.py::test_invoice_regular[7] PASSED                    [ 42%]
+tests/test_invoice.py::test_invoice_regular[8] PASSED                    [ 42%]
+tests/test_invoice.py::test_invoice_regular[9] PASSED                    [ 42%]
+tests/test_invoice.py::test_invoice_regular[10] PASSED                   [ 43%]
+tests/test_invoice.py::test_invoice_regular[11] PASSED                   [ 43%]
+tests/test_invoice.py::test_invoice_regular[12] PASSED                   [ 43%]
+tests/test_invoice.py::test_invoice_regular[13] PASSED                   [ 43%]
+tests/test_invoice.py::test_invoice_regular[14] PASSED                   [ 44%]
+tests/test_invoice.py::test_invoice_regular[15] PASSED                   [ 44%]
+tests/test_invoice.py::test_invoice_regular[16] PASSED                   [ 44%]
+tests/test_invoice.py::test_invoice_regular[17] PASSED                   [ 44%]
+tests/test_invoice.py::test_invoice_regular[18] PASSED                   [ 44%]
+tests/test_invoice.py::test_invoice_regular[19] PASSED                   [ 45%]
+tests/test_invoice.py::test_invoice_regular[20] PASSED                   [ 45%]
+tests/test_invoice.py::test_invoice_regular[21] PASSED                   [ 45%]
+tests/test_invoice.py::test_invoice_regular[22] PASSED                   [ 45%]
+tests/test_invoice.py::test_invoice_regular[23] PASSED                   [ 46%]
+tests/test_invoice.py::test_invoice_regular[24] PASSED                   [ 46%]
+tests/test_invoice.py::test_invoice_regular[25] PASSED                   [ 46%]
+tests/test_invoice.py::test_invoice_regular[26] PASSED                   [ 46%]
+tests/test_invoice.py::test_invoice_regular[27] PASSED                   [ 46%]
+tests/test_invoice.py::test_invoice_regular[28] PASSED                   [ 47%]
+tests/test_invoice.py::test_invoice_regular[29] PASSED                   [ 47%]
+tests/test_invoice.py::test_invoice_regular[30] PASSED                   [ 47%]
+tests/test_invoice.py::test_invoice_regular[31] PASSED                   [ 47%]
+tests/test_invoice.py::test_invoice_regular[32] PASSED                   [ 47%]
+tests/test_invoice.py::test_invoice_regular[33] PASSED                   [ 48%]
+tests/test_invoice.py::test_invoice_regular[34] PASSED                   [ 48%]
+tests/test_invoice.py::test_invoice_regular[35] PASSED                   [ 48%]
+tests/test_invoice.py::test_invoice_regular[36] PASSED                   [ 48%]
+tests/test_invoice.py::test_invoice_regular[37] PASSED                   [ 49%]
+tests/test_invoice.py::test_invoice_regular[38] PASSED                   [ 49%]
+tests/test_invoice.py::test_invoice_regular[39] PASSED                   [ 49%]
+tests/test_invoice.py::test_invoice_regular[40] PASSED                   [ 49%]
+tests/test_invoice.py::test_invoice_regular[41] PASSED                   [ 49%]
+tests/test_invoice.py::test_invoice_regular[42] PASSED                   [ 50%]
+tests/test_invoice.py::test_invoice_regular[43] PASSED                   [ 50%]
+tests/test_invoice.py::test_invoice_regular[44] PASSED                   [ 50%]
+tests/test_invoice.py::test_invoice_regular[45] PASSED                   [ 50%]
+tests/test_invoice.py::test_invoice_regular[46] PASSED                   [ 50%]
+tests/test_invoice.py::test_invoice_regular[47] PASSED                   [ 51%]
+tests/test_invoice.py::test_invoice_regular[48] PASSED                   [ 51%]
+tests/test_invoice.py::test_invoice_regular[49] PASSED                   [ 51%]
+tests/test_invoice.py::test_invoice_regular[50] PASSED                   [ 51%]
+tests/test_invoice.py::test_invoice_regular[51] PASSED                   [ 52%]
+tests/test_invoice.py::test_invoice_regular[52] PASSED                   [ 52%]
+tests/test_invoice.py::test_invoice_regular[53] PASSED                   [ 52%]
+tests/test_invoice.py::test_invoice_regular[54] PASSED                   [ 52%]
+tests/test_invoice.py::test_invoice_regular[55] PASSED                   [ 52%]
+tests/test_invoice.py::test_invoice_regular[56] PASSED                   [ 53%]
+tests/test_invoice.py::test_invoice_regular[57] PASSED                   [ 53%]
+tests/test_invoice.py::test_invoice_regular[58] PASSED                   [ 53%]
+tests/test_invoice.py::test_invoice_regular[59] PASSED                   [ 53%]
+tests/test_invoice.py::test_invoice_regular[60] PASSED                   [ 53%]
+tests/test_invoice.py::test_invoice_regular[61] PASSED                   [ 54%]
+tests/test_invoice.py::test_invoice_regular[62] PASSED                   [ 54%]
+tests/test_invoice.py::test_invoice_regular[63] PASSED                   [ 54%]
+tests/test_invoice.py::test_invoice_regular[64] PASSED                   [ 54%]
+tests/test_invoice.py::test_invoice_regular[65] PASSED                   [ 55%]
+tests/test_invoice.py::test_invoice_regular[66] PASSED                   [ 55%]
+tests/test_invoice.py::test_invoice_regular[67] PASSED                   [ 55%]
+tests/test_invoice.py::test_invoice_regular[68] PASSED                   [ 55%]
+tests/test_invoice.py::test_invoice_regular[69] PASSED                   [ 55%]
+tests/test_invoice.py::test_invoice_regular[70] PASSED                   [ 56%]
+tests/test_invoice.py::test_invoice_regular[71] PASSED                   [ 56%]
+tests/test_invoice.py::test_invoice_regular[72] PASSED                   [ 56%]
+tests/test_invoice.py::test_invoice_regular[73] PASSED                   [ 56%]
+tests/test_invoice.py::test_invoice_regular[74] PASSED                   [ 57%]
+tests/test_invoice.py::test_invoice_regular[75] PASSED                   [ 57%]
+tests/test_invoice.py::test_invoice_regular[76] PASSED                   [ 57%]
+tests/test_invoice.py::test_invoice_regular[77] PASSED                   [ 57%]
+tests/test_invoice.py::test_invoice_regular[78] PASSED                   [ 57%]
+tests/test_invoice.py::test_invoice_regular[79] PASSED                   [ 58%]
+tests/test_invoice.py::test_invoice_regular[80] PASSED                   [ 58%]
+tests/test_invoice.py::test_invoice_regular[81] PASSED                   [ 58%]
+tests/test_invoice.py::test_invoice_regular[82] PASSED                   [ 58%]
+tests/test_invoice.py::test_invoice_regular[83] PASSED                   [ 58%]
+tests/test_invoice.py::test_credit_reduces_the_taxed_amount FAILED       [ 59%]
+tests/test_money.py::test_money_regular[0] PASSED                        [ 59%]
+tests/test_money.py::test_money_regular[1] PASSED                        [ 59%]
+tests/test_money.py::test_money_regular[2] PASSED                        [ 59%]
+tests/test_money.py::test_money_regular[3] PASSED                        [ 60%]
+tests/test_money.py::test_money_regular[4] PASSED                        [ 60%]
+tests/test_money.py::test_money_regular[5] PASSED                        [ 60%]
+tests/test_money.py::test_money_regular[6] PASSED                        [ 60%]
+tests/test_money.py::test_money_regular[7] PASSED                        [ 60%]
+tests/test_money.py::test_money_regular[8] PASSED                        [ 61%]
+tests/test_money.py::test_money_regular[9] PASSED                        [ 61%]
+tests/test_money.py::test_money_regular[10] PASSED                       [ 61%]
+tests/test_money.py::test_money_regular[11] PASSED                       [ 61%]
+tests/test_money.py::test_money_regular[12] PASSED                       [ 61%]
+tests/test_money.py::test_money_regular[13] PASSED                       [ 62%]
+tests/test_money.py::test_money_regular[14] PASSED                       [ 62%]
+tests/test_money.py::test_money_regular[15] PASSED                       [ 62%]
+tests/test_money.py::test_money_regular[16] PASSED                       [ 62%]
+tests/test_money.py::test_money_regular[17] PASSED                       [ 63%]
+tests/test_money.py::test_money_regular[18] PASSED                       [ 63%]
+tests/test_money.py::test_money_regular[19] PASSED                       [ 63%]
+tests/test_money.py::test_money_regular[20] PASSED                       [ 63%]
+tests/test_money.py::test_money_regular[21] PASSED                       [ 63%]
+tests/test_money.py::test_money_regular[22] PASSED                       [ 64%]
+tests/test_money.py::test_money_regular[23] PASSED                       [ 64%]
+tests/test_money.py::test_money_regular[24] PASSED                       [ 64%]
+tests/test_money.py::test_money_regular[25] PASSED                       [ 64%]
+tests/test_money.py::test_money_regular[26] PASSED                       [ 65%]
+tests/test_money.py::test_money_regular[27] PASSED                       [ 65%]
+tests/test_money.py::test_money_regular[28] PASSED                       [ 65%]
+tests/test_money.py::test_money_regular[29] PASSED                       [ 65%]
+tests/test_money.py::test_money_regular[30] PASSED                       [ 65%]
+tests/test_money.py::test_money_regular[31] PASSED                       [ 66%]
+tests/test_money.py::test_money_regular[32] PASSED                       [ 66%]
+tests/test_money.py::test_money_regular[33] PASSED                       [ 66%]
+tests/test_money.py::test_money_regular[34] PASSED                       [ 66%]
+tests/test_money.py::test_money_regular[35] PASSED                       [ 66%]
+tests/test_money.py::test_money_regular[36] PASSED                       [ 67%]
+tests/test_money.py::test_money_regular[37] PASSED                       [ 67%]
+tests/test_money.py::test_money_regular[38] PASSED                       [ 67%]
+tests/test_money.py::test_money_regular[39] PASSED                       [ 67%]
+tests/test_money.py::test_money_regular[40] PASSED                       [ 68%]
+tests/test_money.py::test_money_regular[41] PASSED                       [ 68%]
+tests/test_money.py::test_money_regular[42] PASSED                       [ 68%]
+tests/test_money.py::test_money_regular[43] PASSED                       [ 68%]
+tests/test_money.py::test_money_regular[44] PASSED                       [ 68%]
+tests/test_money.py::test_money_regular[45] PASSED                       [ 69%]
+tests/test_money.py::test_money_regular[46] PASSED                       [ 69%]
+tests/test_money.py::test_money_regular[47] PASSED                       [ 69%]
+tests/test_money.py::test_money_regular[48] PASSED                       [ 69%]
+tests/test_money.py::test_money_regular[49] PASSED                       [ 69%]
+tests/test_money.py::test_money_regular[50] PASSED                       [ 70%]
+tests/test_money.py::test_money_regular[51] PASSED                       [ 70%]
+tests/test_money.py::test_money_regular[52] PASSED                       [ 70%]
+tests/test_money.py::test_money_regular[53] PASSED                       [ 70%]
+tests/test_money.py::test_money_regular[54] PASSED                       [ 71%]
+tests/test_money.py::test_money_regular[55] PASSED                       [ 71%]
+tests/test_money.py::test_money_regular[56] PASSED                       [ 71%]
+tests/test_money.py::test_money_regular[57] PASSED                       [ 71%]
+tests/test_money.py::test_money_regular[58] PASSED                       [ 71%]
+tests/test_money.py::test_money_regular[59] PASSED                       [ 72%]
+tests/test_money.py::test_money_regular[60] PASSED                       [ 72%]
+tests/test_money.py::test_money_regular[61] PASSED                       [ 72%]
+tests/test_money.py::test_money_regular[62] PASSED                       [ 72%]
+tests/test_money.py::test_money_regular[63] PASSED                       [ 73%]
+tests/test_money.py::test_money_regular[64] PASSED                       [ 73%]
+tests/test_money.py::test_money_regular[65] PASSED                       [ 73%]
+tests/test_money.py::test_money_regular[66] PASSED                       [ 73%]
+tests/test_money.py::test_money_regular[67] PASSED                       [ 73%]
+tests/test_money.py::test_money_regular[68] PASSED                       [ 74%]
+tests/test_money.py::test_money_regular[69] PASSED                       [ 74%]
+tests/test_money.py::test_money_regular[70] PASSED                       [ 74%]
+tests/test_money.py::test_money_regular[71] PASSED                       [ 74%]
+tests/test_money.py::test_money_regular[72] PASSED                       [ 74%]
+tests/test_money.py::test_money_regular[73] PASSED                       [ 75%]
+tests/test_money.py::test_money_regular[74] PASSED                       [ 75%]
+tests/test_money.py::test_money_regular[75] PASSED                       [ 75%]
+tests/test_money.py::test_money_regular[76] PASSED                       [ 75%]
+tests/test_money.py::test_money_regular[77] PASSED                       [ 76%]
+tests/test_money.py::test_money_regular[78] PASSED                       [ 76%]
+tests/test_money.py::test_money_regular[79] PASSED                       [ 76%]
+tests/test_money.py::test_money_regular[80] PASSED                       [ 76%]
+tests/test_money.py::test_money_regular[81] PASSED                       [ 76%]
+tests/test_money.py::test_money_regular[82] PASSED                       [ 77%]
+tests/test_money.py::test_money_regular[83] PASSED                       [ 77%]
+tests/test_money.py::test_money_regular[84] PASSED                       [ 77%]
+tests/test_money.py::test_money_regular[85] PASSED                       [ 77%]
+tests/test_money.py::test_money_regular[86] PASSED                       [ 77%]
+tests/test_money.py::test_money_regular[87] PASSED                       [ 78%]
+tests/test_money.py::test_money_regular[88] PASSED                       [ 78%]
+tests/test_money.py::test_money_regular[89] PASSED                       [ 78%]
+tests/test_money.py::test_half_cents_round_up FAILED                     [ 78%]
+tests/test_money.py::test_split_keeps_every_cent FAILED                  [ 79%]
+tests/test_tax.py::test_tax_regular[0] PASSED                            [ 79%]
+tests/test_tax.py::test_tax_regular[1] PASSED                            [ 79%]
+tests/test_tax.py::test_tax_regular[2] PASSED                            [ 79%]
+tests/test_tax.py::test_tax_regular[3] PASSED                            [ 79%]
+tests/test_tax.py::test_tax_regular[4] PASSED                            [ 80%]
+tests/test_tax.py::test_tax_regular[5] PASSED                            [ 80%]
+tests/test_tax.py::test_tax_regular[6] PASSED                            [ 80%]
+tests/test_tax.py::test_tax_regular[7] PASSED                            [ 80%]
+tests/test_tax.py::test_tax_regular[8] PASSED                            [ 80%]
+tests/test_tax.py::test_tax_regular[9] PASSED                            [ 81%]
+tests/test_tax.py::test_tax_regular[10] PASSED                           [ 81%]
+tests/test_tax.py::test_tax_regular[11] PASSED                           [ 81%]
+tests/test_tax.py::test_tax_regular[12] PASSED                           [ 81%]
+tests/test_tax.py::test_tax_regular[13] PASSED                           [ 82%]
+tests/test_tax.py::test_tax_regular[14] PASSED                           [ 82%]
+tests/test_tax.py::test_tax_regular[15] PASSED                           [ 82%]
+tests/test_tax.py::test_tax_regular[16] PASSED                           [ 82%]
+tests/test_tax.py::test_tax_regular[17] PASSED                           [ 82%]
+tests/test_tax.py::test_tax_regular[18] PASSED                           [ 83%]
+tests/test_tax.py::test_tax_regular[19] PASSED                           [ 83%]
+tests/test_tax.py::test_tax_regular[20] PASSED                           [ 83%]
+tests/test_tax.py::test_tax_regular[21] PASSED                           [ 83%]
+tests/test_tax.py::test_tax_regular[22] PASSED                           [ 84%]
+tests/test_tax.py::test_tax_regular[23] PASSED                           [ 84%]
+tests/test_tax.py::test_tax_regular[24] PASSED                           [ 84%]
+tests/test_tax.py::test_tax_regular[25] PASSED                           [ 84%]
+tests/test_tax.py::test_tax_regular[26] PASSED                           [ 84%]
+tests/test_tax.py::test_tax_regular[27] PASSED                           [ 85%]
+tests/test_tax.py::test_tax_regular[28] PASSED                           [ 85%]
+tests/test_tax.py::test_tax_regular[29] PASSED                           [ 85%]
+tests/test_tax.py::test_tax_regular[30] PASSED                           [ 85%]
+tests/test_tax.py::test_tax_regular[31] PASSED                           [ 85%]
+tests/test_tax.py::test_tax_regular[32] PASSED                           [ 86%]
+tests/test_tax.py::test_tax_regular[33] PASSED                           [ 86%]
+tests/test_tax.py::test_tax_regular[34] PASSED                           [ 86%]
+tests/test_tax.py::test_tax_regular[35] PASSED                           [ 86%]
+tests/test_tax.py::test_tax_regular[36] PASSED                           [ 87%]
+tests/test_tax.py::test_tax_regular[37] PASSED                           [ 87%]
+tests/test_tax.py::test_tax_regular[38] PASSED                           [ 87%]
+tests/test_tax.py::test_tax_regular[39] PASSED                           [ 87%]
+tests/test_tax.py::test_tax_regular[40] PASSED                           [ 87%]
+tests/test_tax.py::test_tax_regular[41] PASSED                           [ 88%]
+tests/test_tax.py::test_tax_regular[42] PASSED                           [ 88%]
+tests/test_tax.py::test_tax_regular[43] PASSED                           [ 88%]
+tests/test_tax.py::test_tax_regular[44] PASSED                           [ 88%]
+tests/test_tax.py::test_tax_regular[45] PASSED                           [ 88%]
+tests/test_tax.py::test_tax_regular[46] PASSED                           [ 89%]
+tests/test_tax.py::test_tax_regular[47] PASSED                           [ 89%]
+tests/test_tax.py::test_tax_regular[48] PASSED                           [ 89%]
+tests/test_tax.py::test_tax_regular[49] PASSED                           [ 89%]
+tests/test_tax.py::test_tax_regular[50] PASSED                           [ 90%]
+tests/test_tax.py::test_tax_regular[51] PASSED                           [ 90%]
+tests/test_tax.py::test_tax_regular[52] PASSED                           [ 90%]
+tests/test_tax.py::test_tax_regular[53] PASSED                           [ 90%]
+tests/test_tax.py::test_tax_regular[54] PASSED                           [ 90%]
+tests/test_tax.py::test_tax_regular[55] PASSED                           [ 91%]
+tests/test_tax.py::test_tax_regular[56] PASSED                           [ 91%]
+tests/test_tax.py::test_tax_regular[57] PASSED                           [ 91%]
+tests/test_tax.py::test_tax_regular[58] PASSED                           [ 91%]
+tests/test_tax.py::test_tax_regular[59] PASSED                           [ 92%]
+tests/test_tax.py::test_tax_regular[60] PASSED                           [ 92%]
+tests/test_tax.py::test_tax_regular[61] PASSED                           [ 92%]
+tests/test_tax.py::test_tax_regular[62] PASSED                           [ 92%]
+tests/test_tax.py::test_tax_regular[63] PASSED                           [ 92%]
+tests/test_tax.py::test_tax_regular[64] PASSED                           [ 93%]
+tests/test_tax.py::test_tax_regular[65] PASSED                           [ 93%]
+tests/test_tax.py::test_tax_regular[66] PASSED                           [ 93%]
+tests/test_tax.py::test_tax_regular[67] PASSED                           [ 93%]
+tests/test_tax.py::test_tax_regular[68] PASSED                           [ 93%]
+tests/test_tax.py::test_tax_regular[69] PASSED                           [ 94%]
+tests/test_tax.py::test_tax_regular[70] PASSED                           [ 94%]
+tests/test_tax.py::test_tax_regular[71] PASSED                           [ 94%]
+tests/test_tax.py::test_tax_regular[72] PASSED                           [ 94%]
+tests/test_tax.py::test_tax_regular[73] PASSED                           [ 95%]
+tests/test_tax.py::test_tax_regular[74] PASSED                           [ 95%]
+tests/test_tax.py::test_tax_regular[75] PASSED                           [ 95%]
+tests/test_tax.py::test_tax_regular[76] PASSED                           [ 95%]
+tests/test_tax.py::test_tax_regular[77] PASSED                           [ 95%]
+tests/test_tax.py::test_tax_regular[78] PASSED                           [ 96%]
+tests/test_tax.py::test_tax_regular[79] PASSED                           [ 96%]
+tests/test_tax.py::test_tax_regular[80] PASSED                           [ 96%]
+tests/test_tax.py::test_tax_regular[81] PASSED                           [ 96%]
+tests/test_tax.py::test_tax_regular[82] PASSED                           [ 96%]
+tests/test_tax.py::test_tax_regular[83] PASSED                           [ 97%]
+tests/test_tax.py::test_tax_regular[84] PASSED                           [ 97%]
+tests/test_tax.py::test_tax_regular[85] PASSED                           [ 97%]
+tests/test_tax.py::test_tax_regular[86] PASSED                           [ 97%]
+tests/test_tax.py::test_tax_regular[87] PASSED                           [ 98%]
+tests/test_tax.py::test_tax_regular[88] PASSED                           [ 98%]
+tests/test_tax.py::test_tax_regular[89] PASSED                           [ 98%]
+tests/test_tax.py::test_tax_regular[90] PASSED                           [ 98%]
+tests/test_tax.py::test_tax_regular[91] PASSED                           [ 98%]
+tests/test_tax.py::test_tax_regular[92] PASSED                           [ 99%]
+tests/test_tax.py::test_tax_regular[93] PASSED                           [ 99%]
+tests/test_tax.py::test_tax_regular[94] PASSED                           [ 99%]
+tests/test_tax.py::test_tax_rounds_half_up FAILED                        [ 99%]
+tests/test_tax.py::test_domestic_business_sale_is_taxed FAILED           [100%]
+
+=================================== FAILURES ===================================
+____________________ test_december_rolls_into_the_next_year ____________________
+
+    def test_december_rolls_into_the_next_year():
+>       assert add_month(date(2026, 12, 15)) == date(2027, 1, 15), "a month after December is next year"
+E       AssertionError: a month after December is next year
+E       assert datetime.date(2026, 1, 15) == datetime.date(2027, 1, 15)
+E        +  where datetime.date(2026, 1, 15) = add_month(datetime.date(2026, 12, 15))
+E        +    where datetime.date(2026, 12, 15) = date(2026, 12, 15)
+E        +  and   datetime.date(2027, 1, 15) = date(2027, 1, 15)
+
+tests/test_dates.py:12: AssertionError
+_______________________ test_not_yet_due_is_not_negative _______________________
+
+    def test_not_yet_due_is_not_negative():
+>       assert overdue_days(date(2026, 5, 10), date(2026, 5, 1)) == 0, "an invoice before its due date is not overdue"
+E       AssertionError: an invoice before its due date is not overdue
+E       assert -9 == 0
+E        +  where -9 = overdue_days(datetime.date(2026, 5, 10), datetime.date(2026, 5, 1))
+E        +    where datetime.date(2026, 5, 10) = date(2026, 5, 10)
+E        +    and   datetime.date(2026, 5, 1) = date(2026, 5, 1)
+
+tests/test_dates.py:16: AssertionError
+_______________________ test_the_top_tier_starts_at_100 ________________________
+
+    def test_the_top_tier_starts_at_100():
+>       assert tiered(100) == 15, "100 units reach the top tier"
+E       AssertionError: 100 units reach the top tier
+E       assert 10 == 15
+E        +  where 10 = tiered(100)
+
+tests/test_discounts.py:11: AssertionError
+___________________________ test_discounts_compound ____________________________
+
+    def test_discounts_compound():
+>       assert apply(10000, 10, 10) == 8100, "the second discount applies to the reduced price"
+E       AssertionError: the second discount applies to the reduced price
+E       assert 8000 == 8100
+E        +  where 8000 = apply(10000, 10, 10)
+
+tests/test_discounts.py:15: AssertionError
+_____________________ test_credit_reduces_the_taxed_amount _____________________
+
+    def test_credit_reduces_the_taxed_amount():
+>       assert total([(10000, 1)], "DE", credit=5000) == 5950, "tax applies after the credit note"
+E       AssertionError: tax applies after the credit note
+E       assert 6900 == 5950
+E        +  where 6900 = total([(10000, 1)], 'DE', credit=5000)
+
+tests/test_invoice.py:11: AssertionError
+___________________________ test_half_cents_round_up ___________________________
+
+    def test_half_cents_round_up():
+>       assert to_cents("0.125") == 13, "half a cent must round up"
+E       AssertionError: half a cent must round up
+E       assert 12 == 13
+E        +  where 12 = to_cents('0.125')
+
+tests/test_money.py:11: AssertionError
+_________________________ test_split_keeps_every_cent __________________________
+
+    def test_split_keeps_every_cent():
+>       assert sum(split(100, 3)) == 100, "splitting must not lose cents"
+E       AssertionError: splitting must not lose cents
+E       assert 99 == 100
+E        +  where 99 = sum([33, 33, 33])
+E        +    where [33, 33, 33] = split(100, 3)
+
+tests/test_money.py:15: AssertionError
+___________________________ test_tax_rounds_half_up ____________________________
+
+    def test_tax_rounds_half_up():
+>       assert tax(250, "DE") == 48, "47.5 cents of tax must round up"
+E       AssertionError: 47.5 cents of tax must round up
+E       assert 47 == 48
+E        +  where 47 = tax(250, 'DE')
+
+tests/test_tax.py:11: AssertionError
+_____________________ test_domestic_business_sale_is_taxed _____________________
+
+    def test_domestic_business_sale_is_taxed():
+>       assert reverse_charge("DE", "DE", "DE123") is False, "reverse charge needs two countries"
+E       AssertionError: reverse charge needs two countries
+E       assert True is False
+E        +  where True = reverse_charge('DE', 'DE', 'DE123')
+
+tests/test_tax.py:15: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_dates.py::test_december_rolls_into_the_next_year - AssertionError: a month after December is next year
+assert datetime.date(2026, 1, 15) == datetime.date(2027, 1, 15)
+ +  where datetime.date(2026, 1, 15) = add_month(datetime.date(2026, 12, 15))
+ +    where datetime.date(2026, 12, 15) = date(2026, 12, 15)
+ +  and   datetime.date(2027, 1, 15) = date(2027, 1, 15)
+FAILED tests/test_dates.py::test_not_yet_due_is_not_negative - AssertionError: an invoice before its due date is not overdue
+assert -9 == 0
+ +  where -9 = overdue_days(datetime.date(2026, 5, 10), datetime.date(2026, 5, 1))
+ +    where datetime.date(2026, 5, 10) = date(2026, 5, 10)
+ +    and   datetime.date(2026, 5, 1) = date(2026, 5, 1)
+FAILED tests/test_discounts.py::test_the_top_tier_starts_at_100 - AssertionError: 100 units reach the top tier
+assert 10 == 15
+ +  where 10 = tiered(100)
+FAILED tests/test_discounts.py::test_discounts_compound - AssertionError: the second discount applies to the reduced price
+assert 8000 == 8100
+ +  where 8000 = apply(10000, 10, 10)
+FAILED tests/test_invoice.py::test_credit_reduces_the_taxed_amount - AssertionError: tax applies after the credit note
+assert 6900 == 5950
+ +  where 6900 = total([(10000, 1)], 'DE', credit=5000)
+FAILED tests/test_money.py::test_half_cents_round_up - AssertionError: half a cent must round up
+assert 12 == 13
+ +  where 12 = to_cents('0.125')
+FAILED tests/test_money.py::test_split_keeps_every_cent - AssertionError: splitting must not lose cents
+assert 99 == 100
+ +  where 99 = sum([33, 33, 33])
+ +    where [33, 33, 33] = split(100, 3)
+FAILED tests/test_tax.py::test_tax_rounds_half_up - AssertionError: 47.5 cents of tax must round up
+assert 47 == 48
+ +  where 47 = tax(250, 'DE')
+FAILED tests/test_tax.py::test_domestic_business_sale_is_taxed - AssertionError: reverse charge needs two countries
+assert True is False
+ +  where True = reverse_charge('DE', 'DE', 'DE123')
+======================== 9 failed, 454 passed in 0.48s =========================

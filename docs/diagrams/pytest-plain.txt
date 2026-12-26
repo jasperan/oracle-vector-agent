@@ -1,0 +1,138 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /tmp/ova/inv/p
+configfile: pytest.ini
+collected 463 items
+
+tests/test_dates.py .................................................... [ 11%]
+...........................................FF                            [ 20%]
+tests/test_discounts.py ................................................ [ 31%]
+..........................................FF                             [ 40%]
+tests/test_invoice.py .................................................. [ 51%]
+..................................F                                      [ 59%]
+tests/test_money.py .................................................... [ 70%]
+......................................FF                                 [ 79%]
+tests/test_tax.py ...................................................... [ 90%]
+.........................................FF                              [100%]
+
+=================================== FAILURES ===================================
+____________________ test_december_rolls_into_the_next_year ____________________
+
+    def test_december_rolls_into_the_next_year():
+>       assert add_month(date(2026, 12, 15)) == date(2027, 1, 15), "a month after December is next year"
+E       AssertionError: a month after December is next year
+E       assert datetime.date(2026, 1, 15) == datetime.date(2027, 1, 15)
+E        +  where datetime.date(2026, 1, 15) = add_month(datetime.date(2026, 12, 15))
+E        +    where datetime.date(2026, 12, 15) = date(2026, 12, 15)
+E        +  and   datetime.date(2027, 1, 15) = date(2027, 1, 15)
+
+tests/test_dates.py:12: AssertionError
+_______________________ test_not_yet_due_is_not_negative _______________________
+
+    def test_not_yet_due_is_not_negative():
+>       assert overdue_days(date(2026, 5, 10), date(2026, 5, 1)) == 0, "an invoice before its due date is not overdue"
+E       AssertionError: an invoice before its due date is not overdue
+E       assert -9 == 0
+E        +  where -9 = overdue_days(datetime.date(2026, 5, 10), datetime.date(2026, 5, 1))
+E        +    where datetime.date(2026, 5, 10) = date(2026, 5, 10)
+E        +    and   datetime.date(2026, 5, 1) = date(2026, 5, 1)
+
+tests/test_dates.py:16: AssertionError
+_______________________ test_the_top_tier_starts_at_100 ________________________
+
+    def test_the_top_tier_starts_at_100():
+>       assert tiered(100) == 15, "100 units reach the top tier"
+E       AssertionError: 100 units reach the top tier
+E       assert 10 == 15
+E        +  where 10 = tiered(100)
+
+tests/test_discounts.py:11: AssertionError
+___________________________ test_discounts_compound ____________________________
+
+    def test_discounts_compound():
+>       assert apply(10000, 10, 10) == 8100, "the second discount applies to the reduced price"
+E       AssertionError: the second discount applies to the reduced price
+E       assert 8000 == 8100
+E        +  where 8000 = apply(10000, 10, 10)
+
+tests/test_discounts.py:15: AssertionError
+_____________________ test_credit_reduces_the_taxed_amount _____________________
+
+    def test_credit_reduces_the_taxed_amount():
+>       assert total([(10000, 1)], "DE", credit=5000) == 5950, "tax applies after the credit note"
+E       AssertionError: tax applies after the credit note
+E       assert 6900 == 5950
+E        +  where 6900 = total([(10000, 1)], 'DE', credit=5000)
+
+tests/test_invoice.py:11: AssertionError
+___________________________ test_half_cents_round_up ___________________________
+
+    def test_half_cents_round_up():
+>       assert to_cents("0.125") == 13, "half a cent must round up"
+E       AssertionError: half a cent must round up
+E       assert 12 == 13
+E        +  where 12 = to_cents('0.125')
+
+tests/test_money.py:11: AssertionError
+_________________________ test_split_keeps_every_cent __________________________
+
+    def test_split_keeps_every_cent():
+>       assert sum(split(100, 3)) == 100, "splitting must not lose cents"
+E       AssertionError: splitting must not lose cents
+E       assert 99 == 100
+E        +  where 99 = sum([33, 33, 33])
+E        +    where [33, 33, 33] = split(100, 3)
+
+tests/test_money.py:15: AssertionError
+___________________________ test_tax_rounds_half_up ____________________________
+
+    def test_tax_rounds_half_up():
+>       assert tax(250, "DE") == 48, "47.5 cents of tax must round up"
+E       AssertionError: 47.5 cents of tax must round up
+E       assert 47 == 48
+E        +  where 47 = tax(250, 'DE')
+
+tests/test_tax.py:11: AssertionError
+_____________________ test_domestic_business_sale_is_taxed _____________________
+
+    def test_domestic_business_sale_is_taxed():
+>       assert reverse_charge("DE", "DE", "DE123") is False, "reverse charge needs two countries"
+E       AssertionError: reverse charge needs two countries
+E       assert True is False
+E        +  where True = reverse_charge('DE', 'DE', 'DE123')
+
+tests/test_tax.py:15: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_dates.py::test_december_rolls_into_the_next_year - AssertionError: a month after December is next year
+assert datetime.date(2026, 1, 15) == datetime.date(2027, 1, 15)
+ +  where datetime.date(2026, 1, 15) = add_month(datetime.date(2026, 12, 15))
+ +    where datetime.date(2026, 12, 15) = date(2026, 12, 15)
+ +  and   datetime.date(2027, 1, 15) = date(2027, 1, 15)
+FAILED tests/test_dates.py::test_not_yet_due_is_not_negative - AssertionError: an invoice before its due date is not overdue
+assert -9 == 0
+ +  where -9 = overdue_days(datetime.date(2026, 5, 10), datetime.date(2026, 5, 1))
+ +    where datetime.date(2026, 5, 10) = date(2026, 5, 10)
+ +    and   datetime.date(2026, 5, 1) = date(2026, 5, 1)
+FAILED tests/test_discounts.py::test_the_top_tier_starts_at_100 - AssertionError: 100 units reach the top tier
+assert 10 == 15
+ +  where 10 = tiered(100)
+FAILED tests/test_discounts.py::test_discounts_compound - AssertionError: the second discount applies to the reduced price
+assert 8000 == 8100
+ +  where 8000 = apply(10000, 10, 10)
+FAILED tests/test_invoice.py::test_credit_reduces_the_taxed_amount - AssertionError: tax applies after the credit note
+assert 6900 == 5950
+ +  where 6900 = total([(10000, 1)], 'DE', credit=5000)
+FAILED tests/test_money.py::test_half_cents_round_up - AssertionError: half a cent must round up
+assert 12 == 13
+ +  where 12 = to_cents('0.125')
+FAILED tests/test_money.py::test_split_keeps_every_cent - AssertionError: splitting must not lose cents
+assert 99 == 100
+ +  where 99 = sum([33, 33, 33])
+ +    where [33, 33, 33] = split(100, 3)
+FAILED tests/test_tax.py::test_tax_rounds_half_up - AssertionError: 47.5 cents of tax must round up
+assert 47 == 48
+ +  where 47 = tax(250, 'DE')
+FAILED tests/test_tax.py::test_domestic_business_sale_is_taxed - AssertionError: reverse charge needs two countries
+assert True is False
+ +  where True = reverse_charge('DE', 'DE', 'DE123')
+======================== 9 failed, 454 passed in 0.28s =========================

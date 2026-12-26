@@ -6,14 +6,14 @@
     "url": "https://github.com/jasperan/oracle-vector-agent"
   },
   "metadata": {
-    "description": "Token-lean tool results for coding agents on Oracle AI Database.",
+    "description": "Shortens long test reports, logs and files before your coding agent's model reads them. The originals stay in Oracle AI Database, one read away.",
     "version": "0.4.0"
   },
   "plugins": [
     {
       "name": "oracle-vector-agent",
       "source": "./plugin/claude",
-      "description": "Shapes long tool results with an in-database ranker in Oracle AI Database and keeps every original recallable.",
+      "description": "Shortens long test reports, logs and files before your coding agent's model reads them. The originals stay in Oracle AI Database, one read away.",
       "category": "database",
       "keywords": [
         "oracle",

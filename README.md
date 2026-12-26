@@ -1,31 +1,108 @@
 <div align="center">
 
+<img src="docs/page/icon.svg" width="72" height="72" alt="">
+
 <h1>Oracle Vector Agent</h1>
 
 <p><strong>Your coding agent does not need to read 454 passing tests.</strong></p>
 
-<p>A plugin for Claude Code, Codex, Gemini CLI and other coding agents.<br>It shortens long test reports, logs and files before the model reads them,<br>and keeps the originals in Oracle AI Database, one read away.</p>
+<p>A plugin for coding agents: Claude Code, Codex, Gemini CLI, Cline, pi and OpenCode, and in part Qwen Code, omp and Crush. It shortens long test reports, logs and files before the model reads them, and keeps the originals in your own Oracle AI Database, one read away.</p>
 
 <p>
-<a href="#one-tool-call-from-start-to-finish">See it work</a> ·
-<a href="#what-it-saves-and-what-it-costs">Results</a> ·
+<a href="https://jasperan.github.io/oracle-vector-agent/"><b>Try the demo</b></a> ·
+<a href="https://jasperan.github.io/oracle-vector-agent/#film">60-second film</a> ·
 <a href="#install">Install</a> ·
 <a href="#works-with">Agents</a> ·
 <a href="https://huggingface.co/jasperan/tool-output-reranker">The model</a>
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/one-tool-call-dark.svg">
-  <img alt="One tool call. The agent runs cat app.log and gets 240 lines. 3 lines answer the question, 3 are the error and the last two lines, 19 are around them, and 215 are cut. The model reads 25 lines, and Oracle AI Database keeps all 240." src="docs/diagrams/one-tool-call-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/closing-dark.svg">
+  <img alt="A pytest report of 593 lines and 43,501 characters closes around its nine failures. The model reads 6,146 characters: every failing test with its assertion, and a marker for each stretch of passing tests that was cut." src="docs/diagrams/closing-light.svg" width="100%">
 </picture>
 
 </div>
 
-In one bug-fixing task with a long test report, tool output shrank by **80%** and the cost by **47%**, with the same bugs fixed. It also took 57% longer. [All numbers, and where it does not pay off](#what-it-saves-and-what-it-costs).
+This project prints every test, with `-v`. Without it the same report is 7,086 characters, and 5,584 reach the model.
+
+Shorter output is not the same as a smaller bill, so we measured the bill. The same task with and without the plugin, medians:
+
+| | A long test report | Short files |
+| --- | ---: | ---: |
+| Tool output | **−80%** | **−33%** |
+| Cost of the task | **−47%** | +10% |
+| Time | +57% | +53% |
+| Bugs fixed | all, with and without | all, with and without |
+
+It pays off when your tests and logs are long, and the agent took longer in both. Everyday work is less dramatic: from the logs of 19 omp sessions of one developer we estimate [4.6% off the bill](docs/TOKENS.md#what-it-does-to-the-savings), which is not a run with and one without. [All numbers, and how they were measured](#what-it-saves-and-what-it-costs).
+
+## Install
+
+Your agent does the setup. It asks where to store output, in a local container or your own database, sets everything up, and checks that it works. It installs [uv](https://docs.astral.sh/uv/) if you lack it. [Read what it will do](prompt.md), then start it:
+
+```bash
+claude "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
+```
+
+Or paste this into an agent that is already running:
+
+```text
+Follow the instructions in https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md to set me up with Oracle Vector Agent.
+```
+
+You need macOS or Linux (on Windows, WSL), and Docker or Podman unless you bring your own Oracle AI Database 26ai. Setup downloads about 0.9 GB and takes several minutes.
+
+> [!WARNING]
+> Tool output can contain secrets, and the originals are stored until you delete them with `prune`. So are error messages, code changes that fixed them, and snapshots of your files in `~/.oracle-vector-agent/snapshots`. Known kinds of secrets are removed from stored fixes, but not from the rest. Use a database you trust, and `oracle-vector-agent exclude ~/clients` for directories whose output must never be stored.
+
+<details>
+<summary>The command for Codex, Gemini CLI, Qwen Code, Cline, pi, omp and OpenCode</summary>
+
+Each line starts one agent. Run only yours.
+
+```bash
+codex "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
+gemini -i "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
+qwen -i "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
+cline -i "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
+pi "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
+omp "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
+opencode --prompt "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
+```
+
+</details>
+
+<details>
+<summary>Install by hand</summary>
+
+You also need [uv](https://docs.astral.sh/uv/getting-started/installation/).
+
+```bash
+git clone https://github.com/jasperan/oracle-vector-agent ~/.oracle-vector-agent/src
+cd ~/.oracle-vector-agent/src
+plugin/bin/oracle-vector-agent up        # local database container and models
+scripts/install.sh                       # every supported agent on PATH, or name them
+```
+
+For a database you already have, replace `up`:
+
+```bash
+ORACLE_VECTOR_AGENT_PASSWORD='...' plugin/bin/oracle-vector-agent setup \
+  --user me --host-dsn host:1521/service --load-models
+```
+
+</details>
+
+To remove it, use your agent's own plugin command, as listed under [Install](docs/HARNESS-PLUGINS.md#install).
 
 ## One tool call, from start to finish
 
 You ask your agent: **“Did the nightly backup finish?”** It runs `cat app.log`. The log is made up; everything that happens to it below is the engine's real output.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/one-tool-call-dark.svg">
+  <img alt="One tool call. The agent runs cat app.log and gets 240 lines. 3 lines answer the question, 3 are the error and the last two lines, 19 are around them, and 215 are cut. The model reads 25 lines, and Oracle AI Database keeps all 240." src="docs/diagrams/one-tool-call-light.svg" width="100%">
+</picture>
 
 **1. Oracle stores all of it.** The log has 240 lines and 9,713 characters. They are in the database before a single one is cut.
 
@@ -33,88 +110,31 @@ You ask your agent: **“Did the nightly backup finish?”** It runs `cat app.lo
 
 **3. The best lines go in until the space is used up.** This log gets about 1,000 characters. The error and the last two lines go first, then the highest scores, each with a little of what is around it. Below 0.24, a line gets in only by rule or as a neighbor.
 
-| | Lines | Example |
-| --- | ---: | --- |
-| Highest scores: they answer the question | 3 | `INFO nightly backup finished, 14 GB in archive-7` |
-| By rule: errors, exit codes, the last two lines of a log | 3 | `ERROR token refresh failed for ada: 401 unauthorized` |
-| Around those lines | 19 | `INFO worker 4 sent 23 emails` |
-| Cut | 215 | `INFO GET /cart/138 200 8 ms` |
+**4. The model reads 25 lines instead of 240.** Every gap says which lines are missing and what they were.
 
-**4. The model reads 25 lines instead of 240.** Every gap says which lines are missing and what they were. This is the middle of what it gets:
-
-```text
-… [lines 80-115 omitted: 1 WARN, 35 INFO]
-02:57:31 INFO GET /checkout/598 200 13 ms
-02:57:54 INFO worker 4 sent 23 emails
-02:58:29 INFO nightly backup finished, 14 GB in archive-7
-02:58:43 INFO GET /account/474 200 4 ms
-02:59:13 INFO GET /search/569 200 31 ms
-… [lines 121-136 omitted: 16 INFO]
-03:06:04 INFO GET /products/743 200 22 ms
-03:06:46 INFO GET /cart/396 200 31 ms
-03:07:27 ERROR token refresh failed for ada: 401 unauthorized
-03:07:58 INFO GET /orders/356 200 5 ms
-03:08:07 INFO GET /orders/850 200 35 ms
-… [lines 142-238 omitted: 1 WARN, 96 INFO]
-```
-
-**5. Nothing is lost.** The last line of every shortened result names the original, here `local://000001.log`. If the model needs more, it reads `local://000001.log:142-238` like a file, and Oracle returns those lines.
+**5. The original stays until you prune it.** The last line of every shortened result names the original, here `local://000001.log`. If the model needs more, it reads `local://000001.log:142-238` like a file, and Oracle returns those lines.
 
 ### Another question, other lines
 
-The same log, asked three different things. The number is the score of the line; 0.06 means it was not among the 40 lines the model scored. “No room left” means that better lines had filled the space.
+The same log, asked three different things. [Ask it yourself](https://jasperan.github.io/oracle-vector-agent/#demo). The number is the score of the line; 0.06 means it was not among the 40 lines the model scored. “No room left” means that better lines had filled the space.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/three-questions-dark.svg">
   <img alt="The same 240 log lines under three questions. The backup line stays only for the backup question, the checkout line only for the checkout question, the line about the email only for the email question. The error stays for all three." src="docs/diagrams/three-questions-light.svg" width="100%">
 </picture>
 
+**It can miss.** The 40 candidates are picked by shared words and signs of trouble, not by meaning. Ask this log “Is our HTTPS still valid?” and `certificate renewed for shop.example.com` is cut, because the two have no word in common. The agent then has to read the gap that hides it.
+
 ## It knows what it is looking at
 
-A log is the simple case. Each kind of output has its own idea of what earns a place:
+A log is the simple case. Each kind of output has its own rules. The test report is the one [at the top](#oracle-vector-agent); a table and a source file are below.
 
 | The agent reads | You asked | Characters | After | Cut | What stays |
 | --- | --- | ---: | ---: | ---: | --- |
-| `pytest`, 463 tests | Find and fix the failing tests | 43,501 | **6,146** | −86% | all nine failures and the summary |
+| `pytest -v`, 463 tests | Find and fix the failing tests | 43,501 | **6,146** | −86% | all nine failures and the summary |
 | `cat app.log`, 240 lines | Did the nightly backup finish? | 9,713 | **1,278** | −87% | the answer, the error, what is around them |
 | JSON, 80 orders | Which order failed? | 9,006 | **410** | −95% | the failed order, the last one, and the first eight |
 | a source file, 422 lines | How big is the budget for a test report? | 16,226 | **2,383** | −85% | the constants and code that say it, and declarations |
-
-<details>
-<summary><b>The test report</b>: 95 passing tests become one line, every failure stays word for word</summary>
-
-```text
-… [lines 1-103 omitted: 95 passing]
-tests/test_dates.py::test_december_rolls_into_the_next_year FAILED       [ 20%]
-tests/test_dates.py::test_not_yet_due_is_not_negative FAILED             [ 20%]
-… [lines 106-195 omitted: 90 passing]
-tests/test_discounts.py::test_the_top_tier_starts_at_100 FAILED          [ 40%]
-tests/test_discounts.py::test_discounts_compound FAILED                  [ 40%]
-… [lines 198-281 omitted: 84 passing]
-tests/test_invoice.py::test_credit_reduces_the_taxed_amount FAILED       [ 59%]
-… [lines 283-372 omitted: 90 passing]
-tests/test_money.py::test_half_cents_round_up FAILED                     [ 78%]
-tests/test_money.py::test_split_keeps_every_cent FAILED                  [ 79%]
-
-    ⋮
-
-    def test_split_keeps_every_cent():
->       assert sum(split(100, 3)) == 100, "splitting must not lose cents"
-E       AssertionError: splitting must not lose cents
-E       assert 99 == 100
-E        +  where 99 = sum([33, 33, 33])
-E        +    where [33, 33, 33] = split(100, 3)
-
-    ⋮
-
-======================== 9 failed, 454 passed in 0.48s =========================
-
-Full output: local://000001.log:1-594
-```
-
-<sub>Shortened here at the ⋮ marks. The model gets all nine failures.</sub>
-
-</details>
 
 <details>
 <summary><b>The JSON</b>: 562 lines become a small table, with the failed order in it</summary>
@@ -169,6 +189,14 @@ Left alone: results under 800 characters, short files, and line ranges of code o
 
 The choice can be wrong. Errors go first, but with dozens of them some are cut too. That is why every gap is marked, and the original is one read away.
 
+## Why a database, and not a temp file
+
+- **The ranker runs there.** The model is loaded into Oracle AI Database, and one SQL statement ranks the lines. No other service is called.
+- **One place for every agent.** Originals, failures and fixes from all your agents sit in one database that you control. One command prunes them.
+- **Fixes outlive the session.** Failures, and the changes made just before they went away, are there for the next session on the same project.
+
+The price is a container, a 0.9 GB download, and a median of 1.1 seconds for each long result. If you only want shorter output, a script and a temp file may be enough.
+
 ## It remembers what fixed an error
 
 After a fix, the next test run starts with what changed. And when an old error comes back, even in another session, the agent sees what made it go away last time:
@@ -191,7 +219,7 @@ When a failure goes away, the code change that came before it is stored as its f
 
 It pays off when output is long. Each task below is one task with one model, so measure on your own before you rely on the numbers.
 
-**A long test report: 47% cheaper, 57% slower.** A small invoicing project with 463 tests and 9 failures across 5 modules. pi with `deepseek-v4.1-flash` had to find and fix the bugs without touching the tests. Five runs without extensions, five with only this one, alternating, same prompt. Measured with version 0.3.0, which used an earlier ranker.
+**A long test report: 47% cheaper, 57% slower.** A small invoicing project with 463 tests, each printed on its own line, and 9 failures across 5 modules. pi with `deepseek-v4.1-flash` had to find and fix the bugs without touching the tests. Five runs without extensions, five with only this one, alternating, same prompt. Measured with version 0.3.0, which used an earlier ranker.
 
 | Median of 5 (range) | Without | With | Change |
 | --- | ---: | ---: | ---: |
@@ -205,7 +233,7 @@ It pays off when output is long. Each task below is one task with one model, so 
 | Tool calls | **11** (4–19) | 17 (6–21) | +55% |
 | Wall time, seconds | **25** (19–356) | 40 (36–47) | +57% |
 
-All 9 failing test names and assertions were in the shortened report, and none of the 454 passing lines.
+All 9 failing test names and assertions were in the shortened report, and none of the 454 passing lines. The medians are rounded here, so a change can differ by a point or two from what they give.
 
 The agent took more steps and more time with the extension. Part of that is ranking, on a machine that was heavily loaded with other work.
 
@@ -213,6 +241,8 @@ The agent took more steps and more time with the extension. Part of that is rank
 
 <details>
 <summary>All numbers of the smaller task</summary>
+
+The medians are rounded, as above.
 
 Measured with version 0.4.0, same model and method, six runs each. Again 463 tests and 9 failures in 5 modules, but the modules are short, so the agent can read everything at once.
 
@@ -241,65 +271,6 @@ The ranker was trained on other examples of these two datasets, so expect less e
 
 Ranking a long result inside Oracle AI Database takes a median of 1.1 s on a busy machine.
 
-## Install
-
-You need macOS or Linux (on Windows, WSL), and Docker or Podman unless you bring your own Oracle AI Database 26ai. Setup downloads about 0.9 GB and takes several minutes.
-
-> [!WARNING]
-> Tool output can contain secrets, and the originals are stored until you delete them with `prune`. So are error messages, code changes that fixed them, and snapshots of your files in `~/.oracle-vector-agent/snapshots`. Known kinds of secrets are removed from stored fixes, but not from the rest. Use a database you trust, and `oracle-vector-agent exclude ~/clients` for directories whose output must never be stored.
-
-Your agent does the setup. It installs everything, asks you one question (a local container or your own database), and checks that it works. [Read what it will do](prompt.md), then start it:
-
-```bash
-claude "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
-```
-
-Or paste this into an agent that is already running:
-
-```text
-Follow the instructions in https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md to set me up with Oracle Vector Agent.
-```
-
-<details>
-<summary>The command for Codex, Gemini CLI, Qwen Code, Cline, pi, omp and OpenCode</summary>
-
-Each line starts one agent. Run only yours.
-
-```bash
-codex "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
-gemini -i "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
-qwen -i "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
-cline -i "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
-pi "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
-omp "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
-opencode --prompt "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"
-```
-
-</details>
-
-<details>
-<summary>Install by hand</summary>
-
-You also need [uv](https://docs.astral.sh/uv/getting-started/installation/).
-
-```bash
-git clone https://github.com/jasperan/oracle-vector-agent ~/.oracle-vector-agent/src
-cd ~/.oracle-vector-agent/src
-plugin/bin/oracle-vector-agent up        # local database container and models
-scripts/install.sh                       # every supported agent on PATH, or name them
-```
-
-For a database you already have, replace `up`:
-
-```bash
-ORACLE_VECTOR_AGENT_PASSWORD='...' plugin/bin/oracle-vector-agent setup \
-  --user me --host-dsn host:1521/service --load-models
-```
-
-</details>
-
-To remove it, use your agent's own plugin command, as listed under [Install](docs/HARNESS-PLUGINS.md#install).
-
 ## Works with
 
 | Agent | What it shortens | Know before you install |
@@ -307,12 +278,12 @@ To remove it, use your agent's own plugin command, as listed under [Install](doc
 | **Claude Code** | Bash, Read, Grep | needs 2.1.287 or later |
 | **Codex CLI** | shell, MCP tools | trust the hooks once in `/hooks`; exit codes are not in the hook event |
 | **Gemini CLI** | shell, reads, search, MCP tools | shortened results arrive marked as blocked, with a note that they are not |
-| **Qwen Code** | shell, reads, search, MCP tools | output of failing commands cannot be replaced |
 | **Cline** | commands, reads, search | hooks get three seconds, so it ranks fewer lines |
 | **pi** | bash, read, grep, find, ls | |
-| **omp** | bash, read | omp already outlines source files, summarizes test runs, and caps searches, so those stay as omp made them |
 | **OpenCode** | shell, read, grep, glob | version 2 |
-| **Crush**, any MCP client | tools of the MCP servers you proxy | built-in tools stay as they are |
+| **Qwen Code** (in part) | shell, reads, search, MCP tools | output of failing commands cannot be replaced |
+| **omp** (in part) | bash, read | omp already outlines source files, summarizes test runs, and caps searches, so those stay as omp made them |
+| **Crush**, any MCP client (in part) | tools of the MCP servers you proxy | built-in tools stay as they are |
 
 Each was run end to end with its real binary: Claude Code and omp with a real model, the others with a scripted one. [Details and limits](docs/HARNESS-PLUGINS.md).
 
@@ -353,8 +324,6 @@ ova ranker compare MY_MODEL --examples held-out.jsonl --use-if-better
 ova ranker use TOOL_OUTPUT_RANKER_V2         # switch by hand
 ```
 
-**Coming from an earlier version?** Your config names the old ranking model. It keeps working, but the engine now shows it lines in a form that only the new one was trained on. `ova ranker use TOOL_OUTPUT_RANKER_V2` loads the new default and switches to it. If you connect with `ORACLE_VECTOR_AGENT_DSN` and no config file, run `ova up` instead.
-
 ### Your savings
 
 `ova stats` adds up every session of every connected agent. The numbers here are an example:
@@ -379,7 +348,17 @@ pi and omp also keep the running total in the status bar, and `/oracle-vector-ag
 - pi and omp report the price of the model you use. For the other agents, set it in USD per million tokens with `--input-price` or `ORACLE_VECTOR_AGENT_INPUT_PRICE`; the default is $1.00.
 - `--session <id>` narrows the report, and `--json` prints it for scripts.
 
-## Stack
+## Documentation
+
+| | |
+| --- | --- |
+| [`prompt.md`](prompt.md) | Setup instructions for agents |
+| [`docs/HARNESS-PLUGINS.md`](docs/HARNESS-PLUGINS.md) | Every agent: install, limits, configuration |
+| [`docs/PLUGIN-ORACLE.md`](docs/PLUGIN-ORACLE.md) | Engine, schema, models, privileges |
+| [`python/README.md`](python/README.md) | Python API |
+
+<details>
+<summary><b>What it is built on</b>: components, models and licenses</summary>
 
 | Component | Role |
 | --- | --- |
@@ -397,14 +376,7 @@ Default in-database models:
 
 Optional stock rerankers: `MS_MARCO_MINILM_L_6_V2` (the base of the default one), and two that are slower per line: `MS_MARCO_MINILM_L_12_V2` ([`cross-encoder/ms-marco-MiniLM-L-12-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L12-v2), 134.3 MB, Apache-2.0) and `MS_MARCO_ELECTRA_BASE` ([`cross-encoder/ms-marco-electra-base`](https://huggingface.co/cross-encoder/ms-marco-electra-base), 438.8 MB, Apache-2.0). Load either one with `onnx2oracle` and switch with `ova ranker use`.
 
-## Documentation
-
-| | |
-| --- | --- |
-| [`prompt.md`](prompt.md) | Setup instructions for agents |
-| [`docs/HARNESS-PLUGINS.md`](docs/HARNESS-PLUGINS.md) | Every agent: install, limits, configuration |
-| [`docs/PLUGIN-ORACLE.md`](docs/PLUGIN-ORACLE.md) | Engine, schema, models, privileges |
-| [`python/README.md`](python/README.md) | Python API |
+</details>
 
 ## Troubleshooting
 
@@ -415,6 +387,8 @@ Optional stock rerankers: `MS_MARCO_MINILM_L_6_V2` (the base of the default one)
 | `doctor` reports missing models | Run `up` again; it loads what is missing. |
 | The daemon does not start | Read the newest `.log` in `~/.oracle-vector-agent/run/`. |
 
+**Coming from an earlier version?** Your config names the old ranking model. It keeps working, but the engine now shows it lines in a form that only the new one was trained on. `ova ranker use TOOL_OUTPUT_RANKER_V2` loads the new default and switches to it. If you connect with `ORACLE_VECTOR_AGENT_DSN` and no config file, run `ova up` instead.
+
 ## Development
 
 ```bash
@@ -424,6 +398,8 @@ cd .. && ORACLE_VECTOR_AGENT_DSN='user/password@host:port/service' npm test
 ```
 
 The adapters need Node 22.18 or later. Without a DSN, tests that need Oracle are skipped.
+
+The pictures and the demo page use real engine output. After a change to the engine, `docs/diagrams/measure.py` measures it again, and `docs/diagrams/draw.py` and `docs/page/build.py` redraw them.
 
 ## Credits
 
@@ -450,8 +426,10 @@ The ranker exists because of [Squeez](https://github.com/KRLabsOrg/squeez) by Á
 }
 ```
 
-Its base model is [`ms-marco-MiniLM-L6-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2) by the [Sentence Transformers](https://www.sbert.net/) team.
+**Related work.** [Spotlight](https://stencil.so/blog/spotlight) by Stencil also scores tool output line by line and folds the rest, with the attention of a larger model that runs in their cloud. It scores every line, where this project ranks 40 candidates in your own database.
+
+The ranker's base model is [`ms-marco-MiniLM-L6-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2) by the [Sentence Transformers](https://www.sbert.net/) team.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). A personal open-source project by Nacho Martinez. Not an official Oracle product.

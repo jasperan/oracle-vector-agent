@@ -2,7 +2,7 @@
   "name": "oracle-vector-agent",
   "version": "0.4.0",
   "license": "MIT",
-  "description": "Shapes long tool results with an in-database ranker in Oracle AI Database and keeps every original recallable.",
+  "description": "Shortens long test reports, logs and files before your coding agent's model reads them. The originals stay in Oracle AI Database, one read away.",
   "author": {
     "name": "jasperan",
     "url": "https://github.com/jasperan"

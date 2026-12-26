@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Social card, 1280 × 640</title>
+<!-- With `python3 -m http.server` running in docs/:
+     google-chrome --headless=new --hide-scrollbars --window-size=1280,640 --virtual-time-budget=3000 --screenshot=docs/page/card.png http://localhost:8000/page/card.html -->
+<link rel="stylesheet" href="style.css">
+<style>
+body{width:1280px;height:640px;overflow:hidden;position:relative;background:var(--bg)}
+h1{position:absolute;left:64px;top:88px;font-size:66px;line-height:1.05;width:640px}
+p{position:absolute;left:64px;top:396px;width:600px;font-size:29px;line-height:1.4}
+.brand{position:absolute;left:64px;bottom:60px;font-size:28px;gap:14px}
+.brand img{width:48px;height:48px}
+canvas{position:absolute;inset:0;width:1280px;height:640px}
+b{position:absolute;left:1072px;width:180px;font-weight:600;font-size:40px;line-height:1.1;letter-spacing:-.03em}
+b small{display:block;font-size:21px;font-weight:400;letter-spacing:0;color:var(--second);margin-top:4px}
+</style>
+<canvas width="2560" height="1280"></canvas>
+<h1>Your coding agent does not need to read 454 passing tests</h1>
+<p>A plugin for coding agents. The originals stay in your own Oracle AI Database.</p>
+<div class="brand"><img src="icon.svg" alt="">Oracle Vector Agent</div>
+<b style="top:56px;color:var(--ink)">43,501<small>characters from<br>pytest -v</small></b>
+<b style="top:408px;color:var(--gold)">6,146<small>reach the model</small></b>
+<script src="data.js"></script>
+<script>
+{
+// Both blocks are drawn at one scale: a line is as wide as it is long, and the short block has only the lines that stay.
+const ink = document.querySelector("canvas").getContext("2d"), lines = OVA.text.report, pitch = 640 / lines.length;
+ink.scale(2, 2);
+const hot = (line) => / FAILED  |^E       Assert/.test(line);
+const wide = (line, w) => Math.min(1, line.length / 80) * w;
+const kept = OVA.samples.report.items.map((i) => (Array.isArray(i) ? { gap: true, at: i[0] } : { line: lines[i - 1] ?? "", at: i }));
+const top = 320 - (kept.length * pitch) / 2, X = 752, W = 170, X2 = 1072, W2 = 144;
+const at = (i) => top + i * pitch;
+// the fold
+ink.fillStyle = "#1e2627";
+ink.beginPath(); ink.moveTo(X + W + 6, 0); ink.bezierCurveTo(X + W + 80, 0, X2 - 90, top, X2 - 8, top); ink.lineTo(X2 - 8, at(kept.length)); ink.bezierCurveTo(X2 - 90, at(kept.length), X + W + 80, 640, X + W + 6, 640); ink.fill();
+lines.forEach((line, i) => { ink.fillStyle = hot(line) ? "#f0745f" : i % 2 ? "#34525c" : "#2b444d"; ink.fillRect(X, i * pitch, wide(line, W), / FAILED  /.test(line) ? 3 : pitch * 0.62); });
+kept.forEach((k, i) => { ink.fillStyle = k.gap ? "#74b6cd" : hot(k.line) ? "#f0745f" : "#b9c3c4"; ink.fillRect(X2, at(i), k.gap ? W2 * 0.45 : wide(k.line, W2), pitch * 0.7); });
+}
+</script>
