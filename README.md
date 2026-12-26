@@ -25,16 +25,16 @@
 
 This project prints every test, with `-v`. Without it the same report is 7,086 characters, and 5,584 reach the model.
 
-Shorter output is not the same as a smaller bill, so we measured the bill. The same task with and without the plugin, medians:
+Shorter output is not the same as a smaller bill, so we measured the bill. The same bug-fixing task with and without the plugin, medians of 12 runs each:
 
-| | A long test report | Short files |
-| --- | ---: | ---: |
-| Tool output | **−80%** | **−33%** |
-| Cost of the task | **−47%** | +10% |
-| Time | +57% | +53% |
-| Bugs fixed | all, with and without | all, with and without |
+| | Told to read the whole report | Left to work its own way | Short files |
+| --- | ---: | ---: | ---: |
+| Tool output | **−81%** | **−59%** | **−29%** |
+| Cost of the task | **−55%** | −14%, unclear | −12%, unclear |
+| Time | +9%, unclear | +36%, unclear | +42% |
+| Bugs fixed | all, with and without | all, with and without | all, with and without |
 
-It pays off when your tests and logs are long, and the agent took longer in both. Everyday work is less dramatic: from the logs of 19 omp sessions of one developer we estimate [4.6% off the bill](docs/TOKENS.md#what-it-does-to-the-savings), which is not a run with and one without. [All numbers, and how they were measured](#what-it-saves-and-what-it-costs).
+"Unclear" means that 12 runs do not show whether there is a difference at all. It pays off when the agent reads long output whole. Agents often pipe tests through `tail` by themselves, and then little is left to save. Everyday work is less dramatic: from the logs of 19 omp sessions of one developer we estimate [4.6% off the bill](docs/TOKENS.md#what-it-does-to-the-savings), which is not a run with and one without. [All numbers, and how they were measured](#what-it-saves-and-what-it-costs).
 
 ## Install
 
@@ -217,45 +217,44 @@ When a failure goes away, the code change that came before it is stored as its f
 
 ## What it saves, and what it costs
 
-It pays off when output is long. Each task below is one task with one model, so measure on your own before you rely on the numbers.
+It pays off when the agent would read long output whole. When it filters the output itself, we could not show a saving, and the plugin adds steps and time.
 
-**A long test report: 47% cheaper, 57% slower.** A small invoicing project with 463 tests, each printed on its own line, and 9 failures across 5 modules. pi with `deepseek-v4.1-flash` had to find and fix the bugs without touching the tests. Five runs without extensions, five with only this one, alternating, same prompt. Measured with version 0.3.0, which used an earlier ranker.
+pi with `deepseek-v4.1-flash` had to find and fix 9 bugs in a small invented invoicing project with 463 tests, without touching the tests. We ran five versions of that task, 12 times with the plugin and 12 times without, 120 runs in all. Every run fixed every bug and left the tests alone.
 
-| Median of 5 (range) | Without | With | Change |
+| Median change with the plugin (95% interval) | Tool output | Cost | Time |
 | --- | ---: | ---: | ---: |
-| All tests and a hidden check pass | 5 of 5 | 5 of 5 | same |
-| First failing test report, chars | 44,093 | **5,636** | **−87%** |
-| All tool output, chars | 91,979 (91,101–93,209) | **18,632** (16,097–21,796) | **−80%** |
-| Uncached input tokens | 38,822 (30,149–84,120) | **16,529** (10,491–19,994) | **−57%** |
-| Cached input tokens | 102,219 (51,456–140,288) | **76,288** (62,208–103,493) | **−25%** |
-| Cost, USD | 0.0074 (0.0055–0.0137) | **0.0040** (0.0031–0.0047) | **−47%** |
-| Output tokens | **1,535** (1,281–2,257) | 2,301 (1,883–2,491) | +50% |
-| Tool calls | **11** (4–19) | 17 (6–21) | +55% |
-| Wall time, seconds | **25** (19–356) | 40 (36–47) | +57% |
+| Long report, told not to filter it | −81% | **−55%** (−61 to −40) | +9% (−17 to +57) |
+| Long report | −59% | −14% (−40 to +42) | +36% (−5 to +77) |
+| Long report, tests without `-v` | −9% | −4% (−31 to +49) | +17% (−8 to +73) |
+| Short files | −29% | −12% (−32 to +25) | +42% (+20 to +98) |
+| Short files, tests without `-v` | −38% | −4% (−19 to +41) | +45% (+15 to +94) |
 
-All 9 failing test names and assertions were in the shortened report, and none of the 454 passing lines. The medians are rounded here, so a change can differ by a point or two from what they give.
+Where an interval includes zero, the runs do not show whether there is a difference.
 
-The agent took more steps and more time with the extension. Part of that is ranking, on a machine that was heavily loaded with other work.
+**Why the first row stands out.** Its prompt says "Run ./run-tests without piping or filtering its output, because the failure details matter", so the agent reads a report of 44,000 characters at least twice. The other prompts only say how to run the tests. Without the plugin the agent then piped its first test run through `tail`, `head` or `grep` in 30 of 48 runs.
 
-**A smaller task: 10% more expensive, 53% slower.** The modules were short, so the agent could read everything at once. It got shortened source files and read them again. The more output your tests and logs produce, the better the trade.
+**Why the small savings vanish.** The agent takes more steps with the plugin, because it opens some lines again. Each step sends the conversation once more.
 
 <details>
-<summary>All numbers of the smaller task</summary>
+<summary>All numbers of the long report, told not to filter it</summary>
 
-The medians are rounded, as above.
-
-Measured with version 0.4.0, same model and method, six runs each. Again 463 tests and 9 failures in 5 modules, but the modules are short, so the agent can read everything at once.
-
-| Median of 6 (range) | Without | With | Change |
+| Median of 12 (range) | Without | With | Change |
 | --- | ---: | ---: | ---: |
-| All tests pass | 6 of 6 | 6 of 6 | same |
-| All tool output, chars | 27,687 (25,612–33,110) | **18,498** (15,953–27,892) | **−33%** |
-| Uncached input tokens | 11,693 (10,838–12,833) | **9,964** (8,910–16,536) | **−15%** |
-| Cost, USD | **0.0030** (0.0028–0.0032) | 0.0033 (0.0026–0.0039) | +10% |
-| Requests to the model | **4.5** (4–6) | 6.5 (5–8) | +44% |
-| Time, seconds | **14** (12–23) | 21 (14–28) | +53% |
+| All tests and a hidden check pass | 12 of 12 | 12 of 12 | same |
+| First test report, chars | 44,012 | **5,693** | **−87%** |
+| All tool output, chars | 92,640 (90,151–93,709) | **17,288** (15,482–18,911) | **−81%** |
+| Uncached input tokens | 32,813 (31,503–41,089) | **9,248** (7,655–27,241) | **−72%** |
+| Cached input tokens | 93,568 (53,888–151,552) | 71,872 (50,944–87,552) | −23%, unclear |
+| Output tokens | 1,651 (1,047–2,776) | 2,063 (1,267–2,829) | +25%, unclear |
+| Cost, USD | 0.0063 (0.0055–0.0073) | **0.0028** (0.0022–0.0060) | **−55%** |
+| Requests to the model | 5 (4–7) | 6.5 (5–7) | +30%, unclear |
+| Time, seconds | 20 (10–51) | 22 (15–28) | +9%, unclear |
+
+In all 12 runs the first shortened report held all 9 failing tests and none of the 454 passing lines.
 
 </details>
+
+Measured on 26 December 2026 with version 0.4.0 and its default ranker, Tool Output Reranker v2, on a busy machine. The provider refused many requests that day; the time spent waiting for it is left out. This replaces earlier rounds of 5 and 6 runs with older rankers, which gave 47% cheaper for the first row and 10% more expensive for short files. It is still one model on one small project, so measure on your own. The tasks, the script and every run are in [`benchmark`](benchmark).
 
 ### How well it picks
 
@@ -340,7 +339,7 @@ Oracle Vector Agent savings, all sessions since 2026-12-22
   read                22       12        20,480         6,144    70%
 ```
 
-pi and omp also keep the running total in the status bar, and `/oracle-vector-agent` compares this session with all time. In omp, `/oracle-vector-agent off` leaves tool output alone and stores nothing until you turn it `on` or restart.
+In omp, `/ova-stats` compares this session with all time. In pi, `/oracle-vector-agent` does, and the running total is in the status bar. In omp, `/oracle-vector-agent off` leaves tool output alone and stores nothing until you turn it `on` or restart.
 
 - Lines the model read back are subtracted. Results under 800 characters and commands you run by hand are not counted.
 - Cost is an estimate: saved tokens times the input price, each token counted once. It leaves out later requests, which would have sent the token again, and extra steps the agent took. [What it saves, and what it costs](#what-it-saves-and-what-it-costs) has a real before and after.

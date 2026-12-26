@@ -74,30 +74,30 @@
 
 <section class="wrap" id="numbers">
   <div class="head">
-    <h2>It cut one bill by 47%, and raised another by 10%</h2>
-    <p>Same prompt, with and without the plugin. Every bug was fixed either way. It pays off when output is long, and the agent took more steps and more time in both tasks.</p>
+    <h2>It cut the bill by 55% when the agent read every line</h2>
+    <p>Left to work its own way, the agent often cut the output itself, and a saving was too small to show in 12 runs. Every bug was fixed, with and without the plugin.</p>
   </div>
   <div class="tasks">
     <div class="task">
-      <h3>A long test report</h3>
-      <p>A first run of 44,000 characters. $0.0074 to $0.0040, median of 5.</p>
+      <h3>Told not to filter the report</h3>
+      <p>$0.0063 to $0.0028, median of 12 runs each.</p>
       <dl class="bars">
-        <div style="--v:-80"><dt>Tool output</dt><dd>−80%</dd></div>
-        <div style="--v:-57"><dt>Uncached input</dt><dd>−57%</dd></div>
-        <div class="main" style="--v:-47"><dt>Cost</dt><dd>−47%</dd></div>
-        <div style="--v:55"><dt>Tool calls</dt><dd>+55%</dd></div>
-        <div style="--v:57"><dt>Time</dt><dd>+57%</dd></div>
+        <div style="--v:-81"><dt>Tool output</dt><dd>−81%</dd></div>
+        <div style="--v:-72"><dt>Uncached input</dt><dd>−72%</dd></div>
+        <div class="main" style="--v:-55"><dt>Cost</dt><dd>−55%</dd></div>
+        <div style="--v:30"><dt>Requests</dt><dd>+30%</dd></div>
+        <div style="--v:9"><dt>Time</dt><dd>+9%</dd></div>
       </dl>
     </div>
     <div class="task">
-      <h3>Short files, read at once</h3>
-      <p>28,000 characters in the whole task. $0.0030 to $0.0033, median of 6.</p>
+      <h3>The same task, its own way</h3>
+      <p>$0.0034 to $0.0029, but the cost could be anything from −40% to +42%.</p>
       <dl class="bars">
-        <div style="--v:-33"><dt>Tool output</dt><dd>−33%</dd></div>
-        <div style="--v:-15"><dt>Uncached input</dt><dd>−15%</dd></div>
-        <div class="main" style="--v:10"><dt>Cost</dt><dd>+10%</dd></div>
-        <div style="--v:44"><dt>Model requests</dt><dd>+44%</dd></div>
-        <div style="--v:53"><dt>Time</dt><dd>+53%</dd></div>
+        <div style="--v:-59"><dt>Tool output</dt><dd>−59%</dd></div>
+        <div style="--v:-47"><dt>Uncached input</dt><dd>−47%</dd></div>
+        <div class="main" style="--v:-14"><dt>Cost</dt><dd>−14%</dd></div>
+        <div style="--v:25"><dt>Requests</dt><dd>+25%</dd></div>
+        <div style="--v:36"><dt>Time</dt><dd>+36%</dd></div>
       </dl>
     </div>
   </div>
@@ -105,7 +105,7 @@
     <p><b>4.6%</b> off one developer’s everyday bill</p>
     <p>Estimated from the logs of 19 omp sessions that cost $114.77, not from a run with and one without. <a href="https://github.com/jasperan/oracle-vector-agent/blob/main/docs/TOKENS.md#what-it-does-to-the-savings">How we counted</a></p>
   </div>
-  <p class="fine">The two tasks: pi with deepseek-v4.1-flash on an invoicing project with 463 tests, all printed with <code>-v</code>, and 9 bugs. Versions 0.3.0 and 0.4.0, on a busy machine. Two tasks and one model are not a benchmark, so measure on your own work. Changes can differ by a point or two from the rounded medians. <a href="https://github.com/jasperan/oracle-vector-agent#what-it-saves-and-what-it-costs">All numbers and ranges</a></p>
+  <p class="fine">pi with deepseek-v4.1-flash on an invented invoicing project with 463 tests, printed with <code>-v</code>, and 9 bugs. In three more versions, without <code>-v</code> or with short files, the cost changed by −4% to −12%, also too little to tell, and the agent took 17% to 45% longer. Version 0.4.0, on a busy machine. One model and one small project, so measure on your own. <a href="https://github.com/jasperan/oracle-vector-agent#what-it-saves-and-what-it-costs">All numbers, the script and every run</a></p>
 </section>
 
 <section class="wrap" id="why">
