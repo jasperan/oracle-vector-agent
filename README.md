@@ -339,7 +339,7 @@ Oracle Vector Agent savings, all sessions since 2026-12-22
   read                22       12        20,480         6,144    70%
 ```
 
-In omp, `/ova-stats` compares this session with all time. In pi, `/oracle-vector-agent` does, and the running total is in the status bar. In omp, `/oracle-vector-agent off` leaves tool output alone and stores nothing until you turn it `on` or restart.
+In pi and omp, `/ova-stats` compares this session with all time. In omp, `/oracle-vector-agent off` leaves tool output alone and stores nothing until you turn it `on` or restart.
 
 - Lines the model read back are subtracted. Results under 800 characters and commands you run by hand are not counted.
 - Cost is an estimate: saved tokens times the input price, each token counted once. It leaves out later requests, which would have sent the token again, and extra steps the agent took. [What it saves, and what it costs](#what-it-saves-and-what-it-costs) has a real before and after.

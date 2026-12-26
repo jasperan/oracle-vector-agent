@@ -1,6 +1,6 @@
 # Counting tokens
 
-Every token count in `ova stats`, the status bar, and the database is an estimate: characters divided by a size that depends on the model. This page says where the sizes come from and how far off they are.
+Every token count in `ova stats`, `/ova-stats`, and the database is an estimate: characters divided by a size that depends on the model. This page says where the sizes come from and how far off they are.
 
 | Model name contains | Characters per token |
 | --- | ---: |

@@ -124,16 +124,6 @@ export function inputPrice(model: unknown): number | undefined {
 const tokens = (count: number) => count.toLocaleString("en-US");
 const dollars = (value: number) => `$${value.toFixed(Math.abs(value) >= 1 ? 2 : 4)}`;
 
-/** One line for a status bar; undefined while there is nothing to show. */
-export function savingsStatus({ session, total }: SavingsReport): string | undefined {
-  if (!total.saved_tokens) return undefined;
-  const all = tokens(total.saved_tokens);
-  const text = session.saved_tokens
-    ? `${tokens(session.saved_tokens)} tokens saved, ${all} in total`
-    : `${all} tokens saved in total`;
-  return `◆ Oracle Vector Agent: ${text} (about ${dollars(total.saved_usd)})`;
-}
-
 export function savingsText({ session, total }: SavingsReport): string {
   const line = (label: string, savings: Savings) =>
     `${label}: ${tokens(savings.saved_tokens)} tokens saved, ${Math.round(savings.reduction * 100)}% of long tool output, about ${dollars(savings.saved_usd)}`;

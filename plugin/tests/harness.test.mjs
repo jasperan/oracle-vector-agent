@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { VectorAgentWorker, inputPrice, isCheck, isExcluded, savingsStatus, savingsText, worthShaping } from "../shared/worker.ts";
+import { VectorAgentWorker, inputPrice, isCheck, isExcluded, savingsText, worthShaping } from "../shared/worker.ts";
 
 const oracle = { skip: !process.env.ORACLE_VECTOR_AGENT_DSN };
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
@@ -90,16 +90,9 @@ test("Claude Code: sends short checks with the agent's latest message", async ()
   assert.equal((await claudeBash("sed -n 9,12p a.py", "x = 1", messages)).sent.length, 1);
 });
 
-test("savings are cumulative, and a new session starts with the total", () => {
+test("savings compare this session with all time", () => {
   const total = { sessions: 21, saved_tokens: 1234567, reduction: 0.805, saved_usd: 3.7 };
   const session = { sessions: 1, saved_tokens: 18337, reduction: 0.78, saved_usd: 0.0551 };
-  const none = { sessions: 0, saved_tokens: 0, reduction: 0, saved_usd: 0 };
-  assert.equal(
-    savingsStatus({ session, total }),
-    "◆ Oracle Vector Agent: 18,337 tokens saved, 1,234,567 in total (about $3.70)",
-  );
-  assert.equal(savingsStatus({ session: none, total }), "◆ Oracle Vector Agent: 1,234,567 tokens saved in total (about $3.70)");
-  assert.equal(savingsStatus({ session: none, total: none }), undefined);
   assert.match(savingsText({ session, total }), /This session: 18,337 .* 78% .*\$0\.0551\nAll time: .* in 21 sessions$/);
 });
 
@@ -405,6 +398,30 @@ test("omp: shows the savings only when asked", async () => {
     assert.equal(omp.shown.length, 1);
     assert.match(omp.shown[0], /This session: 800 tokens saved, 80%.*\nAll time: 800 tokens saved/);
     omp.close();
+  });
+});
+
+test("pi: shows the savings only when asked", async () => {
+  await withWorkerScript(operating(false), async () => {
+    const handlers = new Map();
+    const commands = new Map();
+    const shown = [];
+    const { default: extension } = await import("../pi/extension.ts");
+    extension({ on: (event, handler) => handlers.set(event, handler), registerCommand: (name, { handler }) => commands.set(name, handler) });
+    const ctx = {
+      hasUI: true,
+      ui: { notify: (text) => shown.push(text), setStatus: () => assert.fail("pi keeps its status bar to itself") },
+      sessionManager: { getSessionId: () => "pi-stats", buildContextEntries: () => [] },
+    };
+    handlers.get("session_start")({}, ctx);
+    const content = [{ type: "text", text: fixture("app.log") }];
+    assert.ok(await handlers.get("tool_result")({ toolName: "bash", toolCallId: "call-1", input: { command: "cat app.log" }, content }, ctx));
+    await new Promise((done) => setTimeout(done, 100));
+    assert.deepEqual(shown, []);
+    await commands.get("ova-stats")("", ctx);
+    assert.equal(shown.length, 1);
+    assert.match(shown[0], /This session: 800 tokens saved, 80%/);
+    handlers.get("session_shutdown")({}, ctx);
   });
 });
 

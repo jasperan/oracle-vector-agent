@@ -14,13 +14,11 @@ import {
   isArtifactRef,
   isRecord,
   numberField,
-  savingsStatus,
   savingsText,
   stringField,
   type ToolResult,
 } from "../shared/worker.ts";
 
-const STATUS_KEY = "oracle-vector-agent";
 const TOOLS: Record<string, string> = {
   bash: "bash",
   powershell: "bash",
@@ -66,17 +64,6 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
     return worker as VectorAgentWorker;
   }
 
-  /** Runs beside the session: a tool result never waits for the status bar. */
-  async function showSavings(ctx: ExtensionContext): Promise<void> {
-    if (!ctx.hasUI) return;
-    try {
-      const report = await workerFor(ctx).savings();
-      ctx.ui.setStatus(STATUS_KEY, savingsStatus(report));
-    } catch {
-      // Oracle is unavailable, or the session has ended.
-    }
-  }
-
   pi.on("input", (event) => {
     if (event.text.trim()) prompt = event.text;
     return undefined;
@@ -84,7 +71,6 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
 
   pi.on("session_start", (_event, ctx) => {
     workerFor(ctx).warm();
-    void showSavings(ctx);
   });
 
   pi.on("session_shutdown", () => {
@@ -116,19 +102,20 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
       model: stringField(ctx.model, "id"),
     });
     if (!outcome) return undefined;
-    void showSavings(ctx);
     const images = event.content.filter((part) => part.type !== "text");
     return { content: [{ type: "text", text: outcome.text }, ...images] };
   });
 
-  pi.registerCommand("oracle-vector-agent", {
+  const stats = {
     description: "Show the tokens and cost Oracle Vector Agent saved, in this session and in total",
-    handler: async (_args, ctx) => {
+    handler: async (_args: string, ctx: ExtensionContext) => {
       try {
         ctx.ui.notify(savingsText(await workerFor(ctx).savings()), "info");
       } catch (error) {
         ctx.ui.notify(`Oracle Vector Agent is unavailable: ${String(error)}`, "warning");
       }
     },
-  });
+  };
+  pi.registerCommand("ova-stats", stats);
+  pi.registerCommand("oracle-vector-agent", stats);
 }
