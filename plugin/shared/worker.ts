@@ -2,8 +2,9 @@
 // Node 22 type stripping and Bun both load this file without a build step.
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
-import { delimiter, dirname, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** One tool result, described in the engine's terms. */
@@ -169,6 +170,27 @@ function parseFrame(line: string): Record<string, unknown> | undefined {
   } catch {
     return undefined;
   }
+}
+
+const real = (path: string) => {
+  const absolute = resolve(path.replace(/^~(?=$|[\\/])/, homedir()));
+  return existsSync(absolute) ? realpathSync(absolute) : absolute;
+};
+
+/** The user keeps this directory out. The engine checks again; this saves starting it. */
+export function isExcluded(cwd: string): boolean {
+  let listed = process.env.ORACLE_VECTOR_AGENT_EXCLUDE?.split(delimiter);
+  if (!listed) {
+    const home = process.env.ORACLE_VECTOR_AGENT_HOME || join(homedir(), ".oracle-vector-agent");
+    try {
+      const config: unknown = JSON.parse(readFileSync(process.env.ORACLE_VECTOR_AGENT_CONFIG || join(home, "config.json"), "utf8"));
+      if (isRecord(config) && Array.isArray(config.exclude)) listed = config.exclude.map(String);
+    } catch {
+      return false; // No config file: nothing is excluded.
+    }
+  }
+  const place = real(cwd);
+  return (listed ?? []).map(real).some((directory) => place === directory || place.startsWith(directory.replace(/[\\/]$/, "") + sep));
 }
 
 function packageRoot(): string {

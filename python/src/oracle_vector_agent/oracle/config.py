@@ -40,13 +40,23 @@ def input_price() -> float:
     return parse_price(value) if value else DEFAULT_INPUT_PRICE
 
 
+def settings() -> dict[str, Any]:
+    """What the config file says besides the connection and the models."""
+    path = config_path()
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return {key: data[key] for key in ("after_hours", "exclude") if data.get(key)}
+
+
 def after_hours() -> bool:
     """Whether to describe database activity in the agent's session, for the After Hours viewer."""
     value = os.environ.get(f"{ENV_PREFIX}AFTER_HOURS")
-    if value:
-        return value != "0"
-    path = config_path()
-    return path.exists() and json.loads(path.read_text(encoding="utf-8")).get("after_hours") is True
+    return value != "0" if value else settings().get("after_hours") is True
+
+
+def excluded_directories() -> list[Path]:
+    """Directories whose tool output is never shaped and never stored."""
+    value = os.environ.get(f"{ENV_PREFIX}EXCLUDE")
+    return [Path(path).expanduser().resolve() for path in (value.split(os.pathsep) if value else settings().get("exclude", []))]
 
 
 @dataclass(frozen=True)

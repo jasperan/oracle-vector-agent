@@ -5,11 +5,11 @@
 // Tests that need Oracle are skipped without a DSN.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync, chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { VectorAgentWorker, inputPrice, isCheck, savingsStatus, savingsText, worthShaping } from "../shared/worker.ts";
+import { VectorAgentWorker, inputPrice, isCheck, isExcluded, savingsStatus, savingsText, worthShaping } from "../shared/worker.ts";
 
 const oracle = { skip: !process.env.ORACLE_VECTOR_AGENT_DSN };
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
@@ -246,7 +246,7 @@ test("Cline: shapes each entry of a batched result", oracle, async () => {
 });
 
 /** Load the omp extension with a session that answers like omp's. */
-async function ompSession(prompt) {
+async function ompSession(prompt, cwd = process.cwd()) {
   const handlers = new Map();
   const { default: extension } = await import("../omp/extension.ts");
   let command;
@@ -266,6 +266,7 @@ async function ompSession(prompt) {
   const user = (content, attribution) => ({ type: "message", message: { role: "user", content, attribution } });
   const assistant = { type: "message", message: { role: "assistant", content: [{ type: "text", text: "Checking ada." }] } };
   const ctx = {
+    cwd,
     hasUI: false,
     ui: { notify: () => {}, setStatus: () => {} },
     agent: { kind: "main" },
@@ -398,6 +399,31 @@ test("omp: writes no session entries unless After Hours is on", async () => {
     assert.deepEqual(omp.entries, []);
     omp.close();
   });
+});
+
+test("omp: an excluded directory never reaches the worker", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ova-exclude-"));
+  mkdirSync(join(folder, "data", "run"), { recursive: true });
+  mkdirSync(join(folder, "database"));
+  symlinkSync(join(folder, "data"), join(folder, "link"));
+  const before = process.env.ORACLE_VECTOR_AGENT_HOME;
+  process.env.ORACLE_VECTOR_AGENT_HOME = folder;
+  try {
+    assert.equal(isExcluded(folder), false, "no config file");
+    writeFileSync(join(folder, "config.json"), JSON.stringify({ exclude: [join(folder, "data")] }));
+    const places = ["data", "data/run", "link/run", "database", "."].map((place) => isExcluded(join(folder, place)));
+    assert.deepEqual(places, [true, true, true, false, false]);
+    await withWorkerScript(`require("node:fs").writeFileSync(${JSON.stringify(join(folder, "started"))}, "");`, async () => {
+      const omp = await ompSession("Why was ada signed out?", join(folder, "data", "run"));
+      assert.equal(await omp.result("bash", { command: "cat app.log" }, fixture("app.log")), undefined);
+      assert.equal(existsSync(join(folder, "started")), false);
+      omp.close();
+    });
+  } finally {
+    if (before === undefined) delete process.env.ORACLE_VECTOR_AGENT_HOME;
+    else process.env.ORACLE_VECTOR_AGENT_HOME = before;
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("omp: off leaves results alone and sends nothing to the database", async () => {

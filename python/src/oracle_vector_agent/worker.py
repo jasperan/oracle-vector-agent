@@ -26,8 +26,9 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from .oracle.config import after_hours
+from .oracle.config import after_hours, excluded_directories
 from .plugin import VectorAgent
+from .shaping.types import ShapeOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,7 @@ class Service:
     def __init__(self, args: argparse.Namespace):
         self._args = args
         self._lock = threading.Lock()
+        self._excluded = excluded_directories()
         self.request_id: Any = None  # What a stdio worker is answering.
         self._agent = self._open()
 
@@ -92,6 +94,13 @@ class Service:
             self._agent.close()
             self._agent = self._open()
         return self._agent
+
+    def _is_excluded(self, request: dict[str, Any]) -> bool:
+        cwd = (request.get("input") or {}).get("cwd")
+        if not cwd or not self._excluded:
+            return False
+        place = Path(cwd).resolve()
+        return any(place.is_relative_to(directory) for directory in self._excluded)
 
     def ready_frame(self) -> dict[str, Any]:
         return {"event": "ready", "session_id": self._agent.session_id, "reranker": self._agent.reranker_model}
@@ -111,7 +120,10 @@ class Service:
                 if time.time() > request.get("deadline", math.inf):
                     raise TimeoutError("the client's deadline has passed")
                 self.request_id = request_id
-                result = handle(self._live_agent(), request)
+                if self._is_excluded(request):
+                    result = _untouched(request)
+                else:
+                    result = handle(self._live_agent(), request)
             return frame({"id": request_id, "ok": True, "result": result})
         except Exception as exc:
             logger.warning("request failed", exc_info=True)
@@ -121,6 +133,13 @@ class Service:
 def frame(payload: dict[str, Any]) -> bytes:
     # ASCII output keeps U+2028 out of the stream: Node's readline splits on it.
     return (json.dumps(payload, default=str) + "\n").encode("ascii")
+
+
+def _untouched(request: dict[str, Any]) -> Any:
+    """Answer a request about an excluded directory without touching the database."""
+    if request.get("op") == "shape":
+        return dataclasses.asdict(ShapeOutcome(text=request["input"].get("text") or ""))
+    return {"note": ""} if request.get("op") == "observe" else None
 
 
 def handle(agent: VectorAgent, request: dict[str, Any]) -> Any:

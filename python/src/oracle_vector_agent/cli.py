@@ -18,7 +18,7 @@ from .oracle.config import ENV_PREFIX, parse_price
 from .oracle.store import CLI_SESSION
 from .plugin import VectorAgent
 from .scorer import DEFAULT_ALPHA, DEFAULT_TEMPERATURE
-from .setup import cmd_doctor, cmd_setup, cmd_up, load_missing_models, set_after_hours, write_config
+from .setup import cmd_doctor, cmd_exclude, cmd_setup, cmd_up, load_missing_models, set_after_hours, write_config
 from .shaping.types import ShapeInput
 from .worker import run_daemon, run_worker
 
@@ -377,6 +377,11 @@ def build_parser() -> argparse.ArgumentParser:
     records = sub.add_parser("after-hours", help="describe database activity in omp sessions, for the After Hours viewer")
     records.add_argument("state", choices=("on", "off"))
     records.set_defaults(func=lambda args: set_after_hours(args.state == "on"))
+
+    exclude = sub.add_parser("exclude", help="never shorten or store tool output from these directories; without one, list them")
+    exclude.add_argument("directory", nargs="*")
+    exclude.add_argument("--remove", action="store_true", help="include them again")
+    exclude.set_defaults(func=cmd_exclude)
 
     worker = sub.add_parser("worker", parents=[agent], help="serve a harness adapter over stdio")
     worker.set_defaults(func=run_worker, max_rerank_items=40)

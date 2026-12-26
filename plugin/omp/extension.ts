@@ -14,6 +14,7 @@ import {
   VectorAgentWorker,
   contentText,
   inputPrice,
+  isExcluded,
   isRecord,
   savingsStatus,
   savingsText,
@@ -210,8 +211,12 @@ function conversation(ctx: ExtensionContext): ShapeContext {
 }
 
 export default function oracleVectorAgent(pi: ExtensionAPI): void {
+  // Read once per session: a new list applies to new sessions.
+  let excluded: boolean | undefined;
+  const leftAlone = (ctx: ExtensionContext) => (excluded ??= isExcluded(ctx.cwd));
+
   pi.on("session_start", (_event, ctx) => {
-    if (ctx.agent.kind !== "main") return;
+    if (ctx.agent.kind !== "main" || leftAlone(ctx)) return;
     sharedWorker().warm();
     void showSavings(ctx);
   });
@@ -226,7 +231,7 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
 
   pi.on("tool_result", async (event, ctx) => {
     // Code in an eval cell parses the results of its own tool calls.
-    if (paused || event.parentToolCallId) return undefined;
+    if (paused || event.parentToolCallId || leftAlone(ctx)) return undefined;
     const viewer = afterHours(pi, ctx);
     countRecall(event, ctx);
     const output =
@@ -285,6 +290,10 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
     handler: async (args, ctx) => {
       const state = args.trim();
       if (state === "on" || state === "off") paused = state === "off";
+      if (leftAlone(ctx)) {
+        ctx.ui.notify("Oracle Vector Agent leaves this directory alone. `oracle-vector-agent exclude` lists the directories.", "info");
+        return;
+      }
       if (paused) {
         ctx.ui.setStatus(STATUS_KEY, undefined);
         ctx.ui.notify("Oracle Vector Agent is off. /oracle-vector-agent on resumes it.", "info");

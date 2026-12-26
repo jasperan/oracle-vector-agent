@@ -343,6 +343,34 @@ def test_worker_describes_operations_only_for_after_hours(worker_env, session_id
         assert operation.keys() == {"event", "request", "id", "action", "phase"} and operation["request"] == 7
 
 
+def test_excluded_directories_are_neither_shaped_nor_stored(worker_env, session_id, tmp_path):
+    private = tmp_path / "data"
+    for name in ("data/run", "database"):
+        (tmp_path / name).mkdir(parents=True)
+    (tmp_path / "link").symlink_to(private)
+
+    def shape(number, cwd):
+        call = {"tool": "bash", "command": "cat a.log", "text": log_output(), "cwd": str(cwd)}
+        return {"id": number, "op": "shape", "session_id": session_id, "input": call}
+
+    places = [private, private / "run", tmp_path / "link", tmp_path / "database"]
+    check = {"tool": "bash", "command": "pytest", "text": "1 failed", "cwd": str(private)}
+    requests = [
+        *(shape(number, place) for number, place in enumerate(places)),
+        {"id": 8, "op": "observe", "session_id": session_id, "input": check},
+        {"id": 9, "op": "stats", "session_id": session_id},
+    ]
+    out = subprocess.run(
+        [sys.executable, "-m", "oracle_vector_agent", "worker"],
+        input="".join(json.dumps(request) + "\n" for request in requests),
+        env={**worker_env, "ORACLE_VECTOR_AGENT_EXCLUDE": str(private)}, capture_output=True, text=True, timeout=60,
+    ).stdout
+    _ready, *shaped, observed, stats = (json.loads(line) for line in out.splitlines())
+    assert [answer["result"]["steps"] for answer in shaped] == [[], [], [], ["window"]]
+    assert shaped[0]["result"]["text"] == log_output() and observed["result"] == {"note": ""}
+    assert stats["result"]["events"] == stats["result"]["artifacts"] == 1
+
+
 def test_tokens_follow_the_model_and_a_recall_counts_like_its_cut(agent, session_id):
     call = {"tool": "bash", "command": "cat app.log", "text": log_output()}
     plain = agent.shape(call)

@@ -92,9 +92,20 @@ Every adapter fails open. If the database is down, the worker crashes, or a requ
 | `ORACLE_VECTOR_AGENT_INPUT_PRICE` | USD per million input tokens for `stats`, where the agent does not report its model's price (default 1.00) |
 | `ORACLE_VECTOR_AGENT_LEARN=0` | do not record which omitted lines the agent opens again |
 | `ORACLE_VECTOR_AGENT_DEBUG=1` | print why a result was left alone |
+| `ORACLE_VECTOR_AGENT_EXCLUDE` | directories, separated by `:`, whose tool output is never shortened and never stored |
 | `ORACLE_VECTOR_AGENT_AFTER_HOURS=1` | omp: describe database activity in the session log, for [After Hours](#after-hours) |
 
 Generic `ORACLE_USER`, `ORACLE_PASSWORD`, and `ORACLE_DSN` are ignored on purpose: a coding agent inherits your project's environment, and those often point at the project's own database.
+
+### Leave directories alone
+
+Tool output from an excluded directory, and everything below it, stays as it is and never reaches the database. Use it for private work, and for jobs that record what agents see, such as benchmarks and datasets:
+
+```bash
+oracle-vector-agent exclude ~/clients /tmp      # add; applies to new sessions
+oracle-vector-agent exclude                     # list
+oracle-vector-agent exclude --remove /tmp
+```
 
 ### After Hours
 

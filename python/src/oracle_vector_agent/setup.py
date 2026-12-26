@@ -26,7 +26,7 @@ from typing import Any
 
 import oracledb
 
-from .oracle.config import OracleConfig, config_path, home_dir
+from .oracle.config import OracleConfig, config_path, home_dir, settings
 from .oracle.reranker import (
     DEFAULT_EMBEDDER_MODEL,
     DEFAULT_RERANKER_MODEL,
@@ -78,7 +78,6 @@ def _write_private(path: Path, payload: dict[str, Any]) -> None:
 
 def write_config(cfg: OracleConfig) -> Path:
     target = config_path()
-    after_hours = target.exists() and json.loads(target.read_text(encoding="utf-8")).get("after_hours") is True
     _write_private(
         target,
         {
@@ -87,21 +86,40 @@ def write_config(cfg: OracleConfig) -> Path:
             "host_dsn": cfg.dsn,
             "reranker_model": cfg.reranker_model,
             "embedder_model": cfg.embedder_model,
-            **({"after_hours": True} if after_hours else {}),
+            **settings(),
         },
     )
     return target
 
 
-def set_after_hours(on: bool) -> int:
+def change_setting(key: str, value: Any) -> bool:
+    """Save one setting, or remove it when ``value`` is empty."""
     path = config_path()
     if not path.exists():
-        print("There is no config file. Set ORACLE_VECTOR_AGENT_AFTER_HOURS=1 instead.", file=sys.stderr)
-        return 1
+        print(f"There is no config file. Set ORACLE_VECTOR_AGENT_{key.upper()} instead.", file=sys.stderr)
+        return False
     data = json.loads(path.read_text(encoding="utf-8"))
-    data.pop("after_hours", None)
-    _write_private(path, {**data, **({"after_hours": True} if on else {})})
+    data.pop(key, None)
+    _write_private(path, {**data, **({key: value} if value else {})})
+    return True
+
+
+def set_after_hours(on: bool) -> int:
+    if not change_setting("after_hours", on):
+        return 1
     print(f"Activity records for After Hours are {'on' if on else 'off'} in new sessions.")
+    return 0
+
+
+def cmd_exclude(args: argparse.Namespace) -> int:
+    listed = settings().get("exclude", [])
+    wanted = [str(Path(path).expanduser().resolve()) for path in args.directory]
+    if wanted:
+        kept = [path for path in listed if path not in wanted]
+        listed = kept if args.remove else [*kept, *wanted]
+        if not change_setting("exclude", listed):
+            return 1
+    print("\n".join(["Never shortened and never stored, in new sessions:", *listed]) if listed else "No directory is excluded.")
     return 0
 
 

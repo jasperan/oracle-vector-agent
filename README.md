@@ -246,7 +246,7 @@ Ranking a long result inside Oracle AI Database takes a median of 1.1 s on a bus
 You need macOS or Linux (on Windows, WSL), and Docker or Podman unless you bring your own Oracle AI Database 26ai. Setup downloads about 0.9 GB and takes several minutes.
 
 > [!WARNING]
-> Tool output can contain secrets, and the originals are stored until you delete them with `prune`. So are error messages, code changes that fixed them, and snapshots of your files in `~/.oracle-vector-agent/snapshots`. Known kinds of secrets are removed from stored fixes, but not from the rest. Use a database you trust.
+> Tool output can contain secrets, and the originals are stored until you delete them with `prune`. So are error messages, code changes that fixed them, and snapshots of your files in `~/.oracle-vector-agent/snapshots`. Known kinds of secrets are removed from stored fixes, but not from the rest. Use a database you trust, and `oracle-vector-agent exclude ~/clients` for directories whose output must never be stored.
 
 Your agent does the setup. It installs everything, asks you one question (a local container or your own database), and checks that it works. [Read what it will do](prompt.md), then start it:
 
