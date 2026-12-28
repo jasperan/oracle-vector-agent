@@ -202,7 +202,8 @@ def tool_input(event: Dict[str, Any], text: str) -> Optional[Dict[str, Any]]:
     return {
         "tool": tool,
         "text": text,
-        "command": arguments.get("command") if tool == "bash" else None,
+        # What an MCP result is depends on the tool that gave it.
+        "command": {"bash": arguments.get("command"), "mcp": name}.get(tool),
         "path": arguments.get("file_path") or arguments.get("absolute_path") or arguments.get("path"),
         "tool_call_id": event.get("tool_use_id"),
         "first_line": first_line,

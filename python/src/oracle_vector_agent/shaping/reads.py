@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections.abc import Iterable
+from itertools import takewhile
 
 from .selection import MAX_LINE_CHARS
 from .signals import STOP_WORDS
@@ -57,24 +58,38 @@ def declarations(lines: list[str]) -> list[int]:
     return [i for i, line in enumerate(lines) if _DECLARATION_RE.search(line)]
 
 
+_HOLDS_MEMBERS_RE = re.compile(r"\b(?:class|interface|trait|impl)\b")
+
+
 def named_code(lines: list[str], marks: list[int], query: str) -> list[int]:
     """The declarations the question names, then their bodies, first lines first."""
+    spelled = set(_IDENTIFIER_RE.findall(query))
     asked = {
         word.lower() for word in _IDENTIFIER_RE.findall(query)
         if len(word) >= 3 and word.lower() not in STOP_WORDS
     }
     known = set(marks)
-    found: dict[int, int] = {}
+    found: dict[int, float] = {}
     for index in marks:
         names = {word.lower() for word in _IDENTIFIER_RE.findall(lines[index].split("(", 1)[0])}
         # A distinctive name match (snake_case, digits, long) beats prose words.
         if not any(name in asked and (len(name) >= 5 or "_" in name) for name in names):
             continue
         found[index] = 0
+        # Spelled as code, it is this function that the question is about: all of it comes first.
+        exact = any("_" in word and word in lines[index] for word in spelled) and not _HOLDS_MEMBERS_RE.search(lines[index])
+        if exact:
+            found[index] = -1
         for step, cursor in enumerate(range(index + 1, min(len(lines), index + _TARGET_BODY_LINES)), 1):
             if cursor in known and _indent(lines[cursor]) <= _indent(lines[index]):
                 break
-            found[cursor] = min(found.get(cursor, step), step)
+            rank = step / len(lines) - 1 if exact else step
+            found[cursor] = min(found.get(cursor, rank), rank)
+        if _HOLDS_MEMBERS_RE.search(lines[index]):
+            # What a class can do says more than the start of its docstring.
+            inside = list(takewhile(lambda i: _indent(lines[i]) > _indent(lines[index]), marks[bisect_right(marks, index) :]))
+            outer = min((_indent(lines[i]) for i in inside), default=0)
+            found.update((i, 0) for i in inside if _indent(lines[i]) == outer)
     return sorted(found, key=lambda i: (found[i], i))
 
 
@@ -125,4 +140,5 @@ def outline(
     add_passages(_PASSAGE_SHARE)
     add(marks if relevance is None else sorted(marks, key=lambda i: (-relevance[i], i)), budget)
     add_passages(1.0)
-    return sorted(chosen)
+    # An empty line between two gaps separates nothing.
+    return [i for i in sorted(chosen) if lines[i].strip() or {i - 1, i + 1} & chosen]

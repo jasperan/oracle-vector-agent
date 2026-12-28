@@ -1,0 +1,614 @@
+{
+ "apt_install": {
+  "group": "tuned",
+  "command": "apt-get update && apt-get install -y nginx postgresql-client",
+  "question": "Did nginx and the postgres client install, and is nginx running?",
+  "facts": [
+   "38 newly installed",
+   "76.6 MB of additional disk space",
+   "nginx (1.22.1-9+deb12u12)",
+   "postgresql-client-15 (15.20-0+deb12u1)",
+   "policy-rc.d denied execution of start"
+  ]
+ },
+ "cargo_test": {
+  "group": "tuned",
+  "command": "cd fd && cargo test",
+  "question": "Do all of the unit and integration tests pass?",
+  "facts": [
+   "170 passed",
+   "128 passed",
+   "0 failed",
+   "tests/tests.rs"
+  ]
+ },
+ "ci_bat": {
+  "group": "tuned",
+  "command": "gh run view 52230601621 --log-failed",
+  "question": "Why did this CI run fail, and which jobs were affected?",
+  "facts": [
+   "The requested URL returned error: 504",
+   "https://codeberg.org/ziglang/sublime-zig-language.git",
+   "a second time, aborting",
+   "license_checks",
+   "assets/syntaxes/02_Extra/Zig",
+   "test_with_new_syntaxes_and_themes"
+  ]
+ },
+ "cmake": {
+  "group": "tuned",
+  "command": "cmake -S . -B build && cmake --build build",
+  "question": "Did the build finish, and were any targets skipped or notes raised?",
+  "facts": [
+   "Built target printf-test",
+   "disabled because doxygen not found",
+   "has changed in GCC 4.4",
+   "Build type: Release",
+   "GNU 13.5.0"
+  ]
+ },
+ "crates_serde": {
+  "group": "tuned",
+  "command": "curl -s -A ova-test https://crates.io/api/v1/crates/tokio",
+  "question": "What is the newest tokio, its minimum Rust, and which releases were yanked?",
+  "facts": [
+   "1.55.1",
+   "1.85",
+   "1.54.0",
+   "1.39.0",
+   "1.16.0",
+   "1.6.0"
+  ]
+ },
+ "docker_build_fail": {
+  "group": "tuned",
+  "command": "docker build -t app .",
+  "question": "Which Dockerfile step broke the image build, and why?",
+  "facts": [
+   "ModuleNotFoundError",
+   "nosuchmodule",
+   "Dockerfile.bad:6",
+   "exit code: 1",
+   "flask-3.1.3",
+   "redis-8.2.1"
+  ]
+ },
+ "docker_build_multi": {
+  "group": "tuned",
+  "command": "printf 'FROM python:3.12-slim\\nRUN apt-get update && apt-get install -y --no-install-recommends gcc libpq-dev\\nRUN pip install psycopg2 django celery\\nRUN python -c \"import djnago\"\\n' > Dockerfile.x && docker build --no-cache --progress=plain -t ova-held -f Dockerfile.x .",
+  "question": "Why did the image build fail and how can it be fixed?",
+  "facts": [
+   "fatal error: stdlib.h: No such file or directory",
+   "Failed building wheel for psycopg2",
+   "psycopg2-binary",
+   "Dockerfile.x:3",
+   "pip install psycopg2 django celery"
+  ]
+ },
+ "gh_commits": {
+  "group": "tuned",
+  "command": "gh api repos/pallets/click/commits",
+  "question": "Which recent commits removed deprecated functionality for the next major release?",
+  "facts": [
+   "Remove deprecations 9.0 (#3929)",
+   "656c391",
+   "Remove more deprecated functionality",
+   "b55b5e2",
+   "click.utils.LazyFile",
+   "Remove BaseCommand, MultiCommand"
+  ]
+ },
+ "gh_contributors": {
+  "group": "tuned",
+  "command": "gh api repos/pallets/jinja/contributors?per_page=60",
+  "question": "Which people have ten or more commits, and who leads?",
+  "facts": [
+   "mitsuhiko",
+   "1299",
+   "davidism",
+   "811",
+   "ThiefMaster",
+   "jeffwidman"
+  ]
+ },
+ "gh_pull": {
+  "group": "tuned",
+  "command": "gh api repos/pallets/flask/pulls/5000",
+  "question": "Was this pull request merged or closed, when, and who opened it?",
+  "facts": [
+   "Test2",
+   "closed",
+   "TedSpinks:test2",
+   "2023-02-23"
+  ]
+ },
+ "gh_releases": {
+  "group": "tuned",
+  "command": "gh api repos/astral-sh/ruff/releases?per_page=15",
+  "question": "Which recent ruff release has breaking changes, and what are they?",
+  "facts": [
+   "0.17.0",
+   "Breaking changes",
+   "Ruff now defaults to Python 3.11 instead of 3.10",
+   "Remove support for ruff-lsp",
+   "0.17.8"
+  ]
+ },
+ "gh_repo_tree": {
+  "group": "tuned",
+  "command": "gh api 'repos/pallets/jinja/git/trees/main?recursive=1'",
+  "question": "Where are the sandbox and compiler modules and their tests?",
+  "facts": [
+   "sandbox.py",
+   "compiler.py",
+   "test_security.py",
+   "test_compile.py",
+   "73918"
+  ]
+ },
+ "gh_runs": {
+  "group": "tuned",
+  "command": "gh run list -R astral-sh/uv -L 40 --json databaseId,name,status,conclusion,headBranch,event,createdAt,url",
+  "question": "Which CI runs did not succeed, and on which branches?",
+  "facts": [
+   "52180646036",
+   "deps/reqsign-0.21-drops-rsa-0.9",
+   "51969146062",
+   "cache-unused-prune",
+   "52147681944",
+   "env-compile-bytecode-timeout"
+  ]
+ },
+ "git_diff_stat": {
+  "group": "tuned",
+  "command": "cd click && git diff --stat HEAD~200",
+  "question": "How large is the change overall and which source files changed most?",
+  "facts": [
+   "228 files changed, 23987 insertions(+), 9439 deletions(-)",
+   "src/click/core.py",
+   "2403",
+   "src/click/parser.py",
+   "src/click/types.py",
+   "666"
+  ]
+ },
+ "git_log": {
+  "group": "tuned",
+  "command": "cd click && git log -30",
+  "question": "Who changed the flit_core version constraint, and in which commits?",
+  "facts": [
+   "version requirement (#3936)",
+   "433aba8",
+   "upper bound to `<5`",
+   "f3028a5",
+   "Kevin Deldycke"
+  ]
+ },
+ "git_log_jinja": {
+  "group": "tuned",
+  "command": "git clone -q https://github.com/pallets/jinja jinja && cd jinja && git log -40",
+  "question": "Which commit carried the fork-merged fix that went into 3.1.6?",
+  "facts": [
+   "attr filter uses env.getattr",
+   "065334d",
+   "90457bb",
+   "Merge commit from fork",
+   "release version 3.1.6",
+   "1520688"
+  ]
+ },
+ "go_mod": {
+  "group": "tuned",
+  "command": "go mod download -x",
+  "question": "Did module downloads succeed, and which toolchain and crypto/validator versions came down?",
+  "facts": [
+   "go1.26.0",
+   "golang.org/x/crypto",
+   "v0.60.0",
+   "v10.30.3"
+  ]
+ },
+ "hn_search": {
+  "group": "tuned",
+  "command": "curl -s 'https://hn.algolia.com/api/v1/search?query=sqlite&hitsPerPage=40'",
+  "question": "Which SQLite stories score highest, and which discuss bugs or vulnerabilities?",
+  "facts": [
+   "Hosting SQLite databases on GitHub Pages",
+   "1812",
+   "Tracking down the 16-year-old WAL-reset SQLite bug",
+   "SQLite Critical CVEs or LLM Slop?",
+   "I found a bug in SQLite"
+  ]
+ },
+ "make_c": {
+  "group": "tuned",
+  "command": "make",
+  "question": "Did Redis and its test modules build, with which allocator, and where is the binary?",
+  "facts": [
+   "Build complete.",
+   "MALLOC=libc",
+   "redis/src/redis-server",
+   "redis/tests/modules",
+   "Redis-only build"
+  ]
+ },
+ "mcp_browser_1": {
+  "group": "tuned",
+  "command": "mcp:browser_snapshot",
+  "question": "How many issues are open, and which ones concern Windows?",
+  "facts": [
+   "Issues (78)",
+   "PowerShell completion mangles Windows paths",
+   "3915",
+   "on Windows throws WinError 14001 or 87",
+   "3840"
+  ]
+ },
+ "mcp_fs_0_sc": {
+  "group": "tuned",
+  "command": "mcp:directory_tree",
+  "question": "Which source files wrap test runners?",
+  "facts": [
+   "pytest_cmd.rs",
+   "vitest_cmd.rs",
+   "playwright_cmd.rs",
+   "rspec_cmd.rs",
+   "phpunit_cmd.rs",
+   "ctest_cmd.rs"
+  ]
+ },
+ "mcp_github_0": {
+  "group": "tuned",
+  "command": "mcp:list_issues",
+  "question": "Which of the open items are pull requests rather than issues?",
+  "facts": [
+   "Add click docs gen",
+   "EDITOR` with a Windows-specific",
+   "Add pyrefly type checking",
+   "Require a parameter name to be a non-keyword",
+   "3827",
+   "3412"
+  ]
+ },
+ "mcp_github_2": {
+  "group": "tuned",
+  "command": "mcp:get_pull_request_files",
+  "question": "Which test files lose most lines, and where do tests move to?",
+  "facts": [
+   "tests/test_termui.py",
+   "1284",
+   "tests/test_arguments.py",
+   "316",
+   "test_ProgressBar.py",
+   "test_should_strip_ansi.py"
+  ]
+ },
+ "mcp_github_4": {
+  "group": "tuned",
+  "command": "mcp:get_file_contents",
+  "question": "How does a Group look up a subcommand, and what if none matches?",
+  "facts": [
+   "def resolve_command(",
+   "cmd = self.get_command(ctx, name)",
+   "name = ctx.token_normalize_func(name)",
+   "if ctx.resilient_parsing:",
+   "raise NoSuchCommand("
+  ]
+ },
+ "npm_audit": {
+  "group": "tuned",
+  "command": "mkdir -p na && cd na && npm init -y >/dev/null && npm i lodash@4.17.10 express@4.16.0 minimist@1.2.0 --no-audit --silent; npm audit --json",
+  "question": "Which packages have critical vulnerabilities, and what are the advisories?",
+  "facts": [
+   "critical",
+   "lodash",
+   "GHSA-jf85-cpcp-j695",
+   "minimist",
+   "GHSA-xvch-5gv4-984h",
+   "Command Injection in lodash"
+  ]
+ },
+ "npm_install": {
+  "group": "tuned",
+  "command": "npm install react-scripts@5 request",
+  "question": "Did the install succeed, and are there security or deprecation concerns?",
+  "facts": [
+   "added 1317 packages",
+   "43 vulnerabilities",
+   "3 critical",
+   "request has been deprecated",
+   "glob@7.2.3",
+   "eslint@8.57.1"
+  ]
+ },
+ "npm_registry": {
+  "group": "tuned",
+  "command": "curl -s https://registry.npmjs.org/express",
+  "question": "What are the latest express 5 and 4 releases, Node requirement, and deprecated lines?",
+  "facts": [
+   "5.3.0",
+   "4.22.3",
+   ">= 18",
+   "latest-4",
+   "No longer maintained. Please upgrade to a stable version."
+  ]
+ },
+ "openapi": {
+  "group": "tuned",
+  "command": "curl -s https://petstore3.swagger.io/api/v3/openapi.json",
+  "question": "Which endpoints create and fetch store orders, and what auth schemes exist?",
+  "facts": [
+   "/store/order/{orderId}",
+   "placeOrder",
+   "getOrderById",
+   "Order not found",
+   "api_key",
+   "petstore_auth"
+  ]
+ },
+ "page_pypi": {
+  "group": "tuned",
+  "command": "mcp:browser_snapshot",
+  "question": "What is the current httpx version, its Python requirement, and HTTP/2 install extra?",
+  "facts": [
+   "httpx 0.29.0",
+   ">=3.10",
+   "HTTPX requires Python 3.9+.",
+   "httpx[http2]",
+   "Nov 26, 2026",
+   "FunctionAuth"
+  ]
+ },
+ "pip_build_fail": {
+  "group": "tuned",
+  "command": "python3 -m venv pv && pv/bin/pip install 'numpy==1.16.0'",
+  "question": "Why did installing this old numpy fail, and in which file?",
+  "facts": [
+   "metadata-generation-failed",
+   "NameError",
+   "CCompiler",
+   "numpy/distutils/ccompiler.py",
+   "python3.12",
+   "numpy-1.16.0.zip"
+  ]
+ },
+ "pip_conflict": {
+  "group": "tuned",
+  "command": "pip install 'pandas==2.2.0' 'numpy==1.21.0'",
+  "question": "What made pip crash, and while preparing which package?",
+  "facts": [
+   "BackendUnavailable",
+   "setuptools.build_meta",
+   "numpy-1.21.0.zip",
+   "_get_build_requires_wheel",
+   "exit code 2"
+  ]
+ },
+ "pip_install": {
+  "group": "tuned",
+  "command": "pip install flask pandas scikit-learn requests",
+  "question": "Did the install succeed, and which numpy, pandas and scipy versions resulted?",
+  "facts": [
+   "Successfully installed",
+   "numpy-2.5.5",
+   "pandas-3.1.2",
+   "scipy-1.18.1",
+   "Running pip as the 'root' user"
+  ]
+ },
+ "pypi_json": {
+  "group": "tuned",
+  "command": "curl -s https://pypi.org/pypi/flask/json",
+  "question": "What is the latest flask, its Python and werkzeug requirements, and 3.0.0 release date?",
+  "facts": [
+   "3.1.3",
+   ">=3.9",
+   "werkzeug>=3.1.0",
+   "2023-09-30",
+   "2026-02-19"
+  ]
+ },
+ "weather": {
+  "group": "tuned",
+  "command": "curl -s 'https://api.open-meteo.com/v1/forecast?latitude=36.7&longitude=-4.4&hourly=temperature_2m,precipitation_probability&daily=temperature_2m_max&timezone=auto'",
+  "question": "Which day is warmest, and when does any chance of rain first appear?",
+  "facts": [
+   "2027-01-03",
+   "18.8",
+   "2026-12-30T23:00",
+   "Europe/Madrid"
+  ]
+ },
+ "wiki_api": {
+  "group": "tuned",
+  "command": "curl -s 'https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=vector+database&srlimit=30&format=json'",
+  "question": "Which search results are actual vector database products or libraries, and how many hits?",
+  "facts": [
+   "5209",
+   "Milvus (vector database)",
+   "ChromaDB",
+   "FAISS",
+   "Hierarchical navigable small world"
+  ]
+ },
+ "apk": {
+  "group": "held-out",
+  "command": "docker run --rm alpine:3.20 sh -c 'apk add --no-cache python3 git build-base nodejs npm'",
+  "question": "Did the toolchain install succeed, and which Python, Node and git versions?",
+  "facts": [
+   "Installing git (2.45.4-r0)",
+   "Installing nodejs (20.15.1-r0)",
+   "Installing npm (10.9.1-r0)",
+   "Installing gcc (13.2.1_git20240309-r1)",
+   "package icu-data-full",
+   "OK: 338 MiB in 67 packages"
+  ]
+ },
+ "cargo_new": {
+  "group": "held-out",
+  "command": "docker run --rm rust:1-slim bash -c 'cargo new -q x && cd x && cargo add serde -F derive && cargo add tokio -F full && cargo add reqwest && echo \"fn main(){ let a: u32 = String::new(); }\" > src/main.rs && cargo build'",
+  "question": "Did the build compile, and which reqwest, tokio and TLS crate versions got resolved?",
+  "facts": [
+   "mismatched types",
+   "expected `u32`, found `String`",
+   "Adding tokio v1.55.1 to dependencies",
+   "Adding reqwest v0.13.5 to dependencies",
+   "Adding aws-lc-sys v0.48.0",
+   "unused dependency `reqwest`"
+  ]
+ },
+ "docker_hub": {
+  "group": "held-out",
+  "command": "curl -s 'https://hub.docker.com/v2/repositories/library/python/tags?page_size=40'",
+  "question": "Which image digests and sizes do the slim 3.12, 3.13 and 3.14 tags have?",
+  "facts": [
+   "3.12-slim",
+   "df5f432ededef71d",
+   "3.13.18-slim",
+   "8ecf205d1da0",
+   "3.14.11-slim",
+   "6d1ef73b35eb"
+  ]
+ },
+ "gh_issue_comments": {
+  "group": "held-out",
+  "command": "gh api repos/astral-sh/uv/issues/1474/comments?per_page=40",
+  "question": "What workarounds exist for uv certificate errors behind a corporate proxy?",
+  "facts": [
+   "invalid peer certificate: UnknownIssuer",
+   "--native-tls",
+   "SSL_CERT_FILE",
+   "--allow-insecure-host pypi.org",
+   "suggesting deactivating TLS signing is bad practice",
+   "uv sync --system-certs"
+  ]
+ },
+ "gh_pr_json": {
+  "group": "held-out",
+  "command": "gh pr list -R fastapi/fastapi --state merged -L 30 --json number,title,author,mergedAt,labels,files",
+  "question": "Which recent merged PRs changed routing performance or fixed bugs?",
+  "facts": [
+   "Speed up route cache invalidation for included routers",
+   "Skip routes whose regex does not match the request path",
+   "Build included route handlers on demand",
+   "Validate individual request parameters using Pydantic's",
+   "with postponed annotations",
+   "fastapi/routing.py"
+  ]
+ },
+ "gh_repo_search": {
+  "group": "held-out",
+  "command": "gh api 'search/repositories?q=topic:vector-database&sort=stars&per_page=30'",
+  "question": "How many stars do Milvus, Qdrant and LanceDB have in this listing?",
+  "facts": [
+   "milvus-io/milvus",
+   "46960",
+   "qdrant/qdrant",
+   "36205",
+   "lancedb/lancedb",
+   "12161"
+  ]
+ },
+ "git_diffstat_httpx": {
+  "group": "held-out",
+  "command": "sleep 8; cd httpx && git diff --stat 0.20.0 0.27.0",
+  "question": "Which modules and packaging files were added, removed or heavily rewritten between versions?",
+  "facts": [
+   "httpx/_urlparse.py",
+   "httpx/_models.py",
+   "1050",
+   "setup.py",
+   "pyproject.toml",
+   "97 files changed, 7690 insertions(+), 4770 deletions(-)"
+  ]
+ },
+ "git_shortstat": {
+  "group": "held-out",
+  "command": "git clone -q https://github.com/encode/httpx httpx && cd httpx && git log --stat -12",
+  "question": "Which recent commits touched the package version or release workflow?",
+  "facts": [
+   "Fix Python version in publish.yml (#3872)",
+   "Release 0.29 (#3871)",
+   "c34809e81522",
+   "Version 1.0 (#3832)",
+   "Bump actions/setup-python from 5 to 6 (#3677)"
+  ]
+ },
+ "mvn": {
+  "group": "held-out",
+  "command": "docker run --rm maven:3-eclipse-temurin-17 bash -c 'mvn archetype:generate -B -DgroupId=a.b -DartifactId=app -DarchetypeArtifactId=maven-archetype-quickstart && cd app && mvn package'",
+  "question": "Did the generated project build and pass its tests?",
+  "facts": [
+   "BUILD FAILURE",
+   "maven-surefire-plugin:3.6.1:test (default-test)",
+   "The used JUnit Version 3.8.1 is not supported",
+   "Please update to version 4.12+",
+   "project created from Old (1.x) Archetype in dir: /app",
+   "bootstrap class path not set in conjunction with -source 8"
+  ]
+ },
+ "osv": {
+  "group": "held-out",
+  "command": "curl -s -X POST -d '{\"package\":{\"name\":\"jinja2\",\"ecosystem\":\"PyPI\"}}' https://api.osv.dev/v1/query",
+  "question": "Which sandbox escape vulnerabilities affect jinja2 and what versions fix them?",
+  "facts": [
+   "CVE-2025-27516",
+   "3.1.6",
+   "CVE-2024-56326",
+   "CVE-2024-56201",
+   "CVE-2019-10906",
+   "CVE-2016-10745"
+  ]
+ },
+ "page_python_docs": {
+  "group": "held-out",
+  "command": "mcp:browser_snapshot",
+  "question": "When does asyncio cancel tasks itself, and what if a coroutine swallows it?",
+  "facts": [
+   "asyncio itself cancels tasks in the following cases:",
+   "does not guarantee that the task will be cancelled",
+   "poll: ignoring cancellation",
+   "the program never exits",
+   "it should be re-raised once the clean-up is complete",
+   "Task.uncancel()"
+  ]
+ },
+ "page_uv_releases": {
+  "group": "held-out",
+  "command": "mcp:browser_snapshot",
+  "question": "What breaks when upgrading to the newest uv, and any security fixes recently?",
+  "facts": [
+   "Use system certificates by default on macOS and Windows",
+   "Enforce download size limits for package indexes",
+   "Combine per-package build restrictions",
+   "UV_TLS_CA_STORE=bundled",
+   "GHSA-vjvj-3m3f-fgmm",
+   "Released on 2026-12-17"
+  ]
+ },
+ "pkgjson_lock": {
+  "group": "held-out",
+  "command": "curl -s https://raw.githubusercontent.com/expressjs/express/4.x/package.json",
+  "question": "Which versions of body-parser, qs and path-to-regexp does express 4.x pin?",
+  "facts": [
+   "4.22.3",
+   "~1.20.9",
+   "~6.16.0",
+   "~0.1.13",
+   ">= 0.10.0"
+  ]
+ },
+ "rubygems": {
+  "group": "held-out",
+  "command": "curl -s https://rubygems.org/api/v1/versions/rails.json",
+  "question": "What is the newest release of the 8.1, 7.2, 6.1 and 5.2 lines?",
+  "facts": [
+   "8.1.4.1",
+   "7.2.4",
+   "6.1.7.10",
+   "2024-10-23",
+   "5.2.8.1",
+   "2022-07-12"
+  ]
+ }
+}

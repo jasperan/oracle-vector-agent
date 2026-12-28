@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping
 
 _WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\d+")
 _CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
@@ -26,6 +27,10 @@ _FAILURE_RE = re.compile(
     r"\b(?:status(?:_code)?|http(?:_status)?|code|returned)\s*[:=]?\s*[45]\d\d\b",
     re.IGNORECASE,
 )
+# `ModuleNotFoundError: No module named 'x'` says why a program ended. In the
+# middle of a line, such a name is more often code or prose.
+_EXCEPTION_RE = re.compile(r"^\s*(?:Caused by: |Exception in thread|(?:[\w$]+\.)*[A-Z]\w*(?:Error|Exception|Interrupt|Panic)(?:: |:?$))")
+_TRACEBACK = "Traceback (most recent call last)"
 _WARNING_RE = re.compile(r"\bwarn(?:ing)?s?\b", re.IGNORECASE)
 _NO_FAILURE_RE = re.compile(r"\b(?:0|no|without)\s+(?:errors?|failures?|failed|exceptions?|warnings?)\b", re.IGNORECASE)
 _DECL_RE = re.compile(
@@ -75,6 +80,8 @@ def failure_strength(line: str) -> float:
     if not line:
         return 0.0
     score = 0.0
+    if _EXCEPTION_RE.search(line):
+        return 1.0
     if _FAILURE_RE.search(line):
         score = 0.75
     elif _WARNING_RE.search(line):
@@ -84,6 +91,22 @@ def failure_strength(line: str) -> float:
     if line.lstrip().startswith(("E   ", ">   ", "FAILED ", "ERROR ", "Traceback")):
         score = min(1.0, score + 0.15)
     return score
+
+
+def exception_lines(lines: list[str]) -> set[int]:
+    """The line that ends each Python traceback. It names the cause, in words nobody can list."""
+    found: set[int] = set()
+    for start, line in enumerate(lines):
+        column = line.find(_TRACEBACK)
+        if column < 0:
+            continue
+        # A build log puts the same width of step and clock in front of every line.
+        for index in range(start + 1, len(lines)):
+            text = lines[index][column:]
+            if text.strip() and not text.startswith((" ", "\t")):
+                found.add(index)
+                break
+    return found
 
 
 def structural_prior(lines: list[str], query: str) -> list[float]:
@@ -125,21 +148,26 @@ def structural_prior(lines: list[str], query: str) -> list[float]:
     return out
 
 
-def summarize_lines(lines: list[str]) -> str:
-    """Say what kind of lines these are, such as ``1 WARN, 71 INFO``.
+def summarize_lines(lines: list[str], gap: Iterable[int], routine: Mapping[int, str]) -> str:
+    """Say what kind of lines the gap holds, such as ``1 WARN, 71 INFO``.
 
-    Tells a reader who sees only a gap whether it is worth opening.
+    Tells a reader who sees only a gap whether it is worth opening. ``routine``
+    names the lines that were recognized as such.
     """
     counts = dict.fromkeys(("error lines", "WARN", "INFO", "DEBUG", "TRACE", "passing"), 0)
-    for line in lines:
-        if PASS_STATUS_RE.search(line):
+    for index in gap:
+        line = lines[index]
+        if index in routine:
+            if label := routine[index]:
+                counts[label] = counts.get(label, 0) + 1
+        elif PASS_STATUS_RE.search(line):
             counts["passing"] += not _NOT_ONE_TEST_RE.match(line)
         elif failure_strength(line) >= 0.75:
             counts["error lines"] += 1
         elif level := _LOG_LEVEL_RE.search(line):
             name = "WARN" if level.group(0) == "WARNING" else level.group(0)
             counts[name if name in counts else "error lines"] += 1
-    return ", ".join(f"{count} {name}" for name, count in counts.items() if count)
+    return ", ".join(f"{count} {name[:-1] if count == 1 and name.endswith('s') else name}" for name, count in counts.items() if count)
 
 
 def is_timestamped(line: str) -> bool:

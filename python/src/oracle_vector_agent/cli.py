@@ -15,7 +15,7 @@ from . import workspace
 from .compaction import DEFAULT_TARGET_TOKENS
 from .oracle import OracleArtifactStore, OracleConfig, OracleOnnxReranker, ensure_schema
 from .oracle.config import ENV_PREFIX, parse_price
-from .oracle.store import CLI_SESSION
+from .oracle.store import CLI_SESSION, IMAGE_STEP
 from .plugin import VectorAgent
 from .scorer import DEFAULT_ALPHA, DEFAULT_TEMPERATURE
 from .setup import cmd_doctor, cmd_exclude, cmd_setup, cmd_up, load_missing_models, set_after_hours, write_config
@@ -125,6 +125,40 @@ def _dollars(value: float) -> str:
     return f"${value:,.2f}" if abs(value) >= 1 else f"${value:.4f}"
 
 
+# What each filter works on, in the words of `ova stats`.
+_FILTERS = {
+    "tests": "Test reports",
+    "routine": "Installs, builds",
+    "listing": "Listings",
+    "window": "Logs and text",
+    "outline": "Source files",
+    "docs": "Documents",
+    "document": "Documents",
+    "notebook": "Notebooks",
+    "structured": "JSON, tables",
+    "unwrapped": "JSON, tables",
+    "snapshot": "Web pages",
+    "blobs": "Encoded files",
+    IMAGE_STEP: "Pictures",
+}
+
+
+def _filter_rows(filters: list[dict[str, Any]]) -> list[str]:
+    """What each filter saved, best first. Read-backs are not in it: they are of a result, not a filter."""
+    saved: dict[str, list[int]] = {}
+    for row in filters:
+        # A note above a result is no cut.
+        if label := _FILTERS.get(row["filter"]):
+            total = saved.setdefault(label, [0, 0, 0])
+            for index, key in enumerate(("events", "in_tokens", "out_tokens")):
+                total[index] += row[key]
+    rows = sorted(saved.items(), key=lambda item: item[1][2] - item[1][1])
+    return [
+        f"  {label:<18}{events:>8,}{before - after:>14,}{1 - after / before if before else 0:>7.0%}"
+        for label, (events, before, after) in rows
+    ]
+
+
 def render_savings(stats: dict[str, Any], session_id: str | None = None) -> str:
     """Describe the savings for a person; ASCII, for any terminal."""
     scope = f"session {session_id}" if session_id else "all sessions"
@@ -153,6 +187,8 @@ def render_savings(stats: dict[str, Any], session_id: str | None = None) -> str:
             f"  {row['tool'][:12]:<13}{row['events']:>9,}{row['shaped']:>9,}"
             f"{row['in_tokens']:>14,}{row['out_tokens']:>14,}{cut:>7.0%}"
         )
+    if filters := _filter_rows(stats["filters"]):
+        lines += ["", f"  {'What was cut':<18}{'Results':>8}{'Saved':>14}{'Cut':>7}", *filters]
     lines += [
         "",
         "Tokens are estimates from the length of the text and the model, 4 characters each where it is unknown.",

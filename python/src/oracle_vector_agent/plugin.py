@@ -10,10 +10,12 @@ from typing import Any
 from . import progress, workspace
 from .compaction import DEFAULT_TARGET_TOKENS, RECENT_STEPS, CompactionPlan, apply_plan, plan_compaction
 from .conversation import call_context
+from .documents import NOTEBOOK, open_document
+from .images import Fitted, fit
 from .misses import RecentCuts
 from .oracle import OracleArtifactStore, OracleConfig, OracleOnnxReranker, OracleSink, ensure_schema
 from .oracle.config import ENV_PREFIX
-from .oracle.store import RECALL_TOOL, REOPEN_TOOL
+from .oracle.store import IMAGE_STEP, RECALL_TOOL, REOPEN_TOOL
 from .scorer import DEFAULT_ALPHA, DEFAULT_TEMPERATURE, BlendedScorer
 from .shaping.shape import shape_tool_result
 from .shaping.types import CallContext, ShapeInput, ShapeOutcome
@@ -115,12 +117,21 @@ class VectorAgent:
         keep the raw result then.
         """
         input_ = ShapeInput.parse(value)
+        given = input_.text
         sid = session_id or self.session_id
         call_id = input_.tool_call_id or f"call-{uuid.uuid4().hex[:12]}"
         source = input_.command or input_.path or input_.tool
+        document = open_document(input_)
+        # Counted from its text on: what the harness showed was no use to anyone.
+        input_ = document or input_
         context = call_context(messages or [], source, intent, input_.purpose)
         sink = OracleSink(self.store, sid, call_id, model)
         outcome = shape_tool_result(input_, context, self.scorer, sink)
+        # A notebook that stays whole is better as the harness showed it.
+        if document and (outcome.steps or not input_.path.endswith(NOTEBOOK)):
+            outcome.steps.append("document")
+        if outcome.artifact_ref and sink.saved != given:
+            outcome.original = sink.saved
         artifact_id = parse_artifact_ref(outcome.artifact_ref)[0] if outcome.artifact_ref else None
         if artifact_id is None:
             self.record_reopened(input_, session_id=sid)
@@ -152,6 +163,29 @@ class VectorAgent:
             # Telemetry and memory must not cost the caller a finished result.
             logger.warning("could not record a shaping event", exc_info=True)
         return outcome
+
+    def fit_image(
+        self,
+        data: str,
+        *,
+        path: str | None = None,
+        tool_call_id: str | None = None,
+        session_id: str | None = None,
+        input_price: float | None = None,
+        model: str | None = None,
+    ) -> Fitted | None:
+        """Return a smaller picture that shows the same, or ``None`` to keep this one."""
+        fitted = fit(data, model)
+        if fitted is None:
+            return None
+        try:
+            self.store.record_event(
+                session_id or self.session_id, tool_call_id, "read", path, fitted.in_tokens, fitted.out_tokens,
+                [IMAGE_STEP], _known(input_price=input_price, model=model),
+            )
+        except Exception:
+            logger.warning("could not record a picture", exc_info=True)
+        return fitted
 
     def observe(self, value: ShapeInput | Mapping[str, Any], *, session_id: str | None = None) -> str:
         """Compare a check, such as a test run, with its previous run.

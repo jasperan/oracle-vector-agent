@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import islice
 
 MAX_LINE_CHARS = 420
 _LINE_TAIL_CHARS = 100
@@ -47,9 +48,9 @@ def select_evidence(lines: list[str], priorities: list[float], policy: Selection
         add(index)
     for index in range(min(policy.head_lines, count)):
         add(index)
-    # Text usually ends in a newline, whose empty last line is not evidence.
-    end = max((i + 1 for i in range(count) if lines[i].strip()), default=0)
-    for index in range(max(0, end - policy.tail_lines), end):
+    # The end of a text is its last lines that say something.
+    tail = (i for i in reversed(range(count)) if lines[i].strip() and i not in policy.blocked)
+    for index in islice(tail, policy.tail_lines):
         add(index)
     anchors = sorted(selected)
     order = sorted(range(count), key=lambda i: (-priorities[i], i))
@@ -79,9 +80,12 @@ def render_selected(
     *,
     first_line: int = 1,
     line_numbers: bool = False,
-    describe: Callable[[list[str]], str] | None = None,
+    describe: Callable[[range], str] | None = None,
+    places: list[str] | None = None,
 ) -> str:
     """Render selected lines in order, collapsing omitted runs into markers.
+
+    ``places`` says where each line belongs; the name is shown where it changes.
 
     ``describe`` adds what a run of omitted lines contained to its marker.
     """
@@ -99,15 +103,19 @@ def render_selected(
             # A marker is no cheaper than the one short line it stands for.
             rendered.append(show(cursor))
         else:
-            about = describe(gap) if describe else ""
+            about = describe(range(cursor, end)) if describe else ""
             rendered.append(f"{marker[:-1]}: {about}]" if about else marker)
 
     def show(index: int) -> str:
         line = clip_line(lines[index])
         return f"{index + first_line:>4}| {line}" if line_numbers else line
 
+    place = ""
     for index in selected:
         close_gap(index)
+        if places and places[index] != place:
+            place = places[index]
+            rendered.append(f"== {place}")
         rendered.append(show(index))
         cursor = index + 1
     close_gap(len(lines))

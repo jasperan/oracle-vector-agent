@@ -156,8 +156,8 @@
 
 <section class="wrap" id="kinds">
   <div class="head">
-    <h2>JSON becomes a table, and the failed order stays</h2>
-    <p>Each kind of output has its own rules. Source files keep their line numbers, so the agent knows which lines to read again before an edit. Short results, and line ranges the model asked for, are left alone.</p>
+    <h2>JSON becomes a table, and every order stays</h2>
+    <p>Each kind of output has its own rules. Source files keep their line numbers, so the agent knows which lines to read again before an edit. Short results, and line ranges the model asked for, are left alone. <a href="https://github.com/jasperan/oracle-vector-agent/blob/main/docs/FILTERS.md">All kinds, and how I tested them</a></p>
   </div>
   <div class="pairs">
     <figure class="pair">
@@ -176,19 +176,18 @@
   "total_cents": 1037,</pre>
     </figure>
     <figure class="pair">
-      <figcaption><b>What the model reads</b><span><em>410</em> characters</span></figcaption>
-<pre>(80 rows) id|customer|total_cents|currency|status
-4100|customer-0|900|EUR|paid
-4101|customer-1|1037|EUR|paid
-4102|customer-2|1174|EUR|paid
-4103|customer-3|1311|EUR|paid
-4104|customer-4|1448|EUR|paid
-4105|customer-5|1585|EUR|paid
-4106|customer-6|1722|EUR|paid
-4107|customer-7|1859|EUR|paid
-<em>4152|customer-1|8024|EUR|failed</em>
-4179|customer-11|11723|EUR|paid
-<q>… [70 rows omitted]</q></pre>
+      <figcaption><b>What the model reads</b><span><em>2,234</em> characters, shown here in part</span></figcaption>
+<pre>(80 rows) id|customer|total_cents|status
+4100|customer-0|900|paid
+4101|customer-1|1037|paid
+4102|customer-2|1174|paid
+<q>⋮</q>
+4151|customer-0|7887|paid
+<em>4152|customer-1|8024|failed</em>
+4153|customer-2|8161|paid
+<q>⋮</q>
+4179|customer-11|11723|paid
+Same in every row: currency=EUR</pre>
     </figure>
   </div>
 </section>
@@ -202,15 +201,15 @@
   <div class="scroll"><table class="agents">
     <thead><tr><th scope="col">Agent</th><th scope="col">What it shortens</th><th scope="col">Know before you install</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Claude Code</th><td>Bash, Read, Grep</td><td>needs 2.1.287 or later</td></tr>
+      <tr><th scope="row">Claude Code</th><td>Bash, Read, Grep, MCP tools, documents, screenshots</td><td>needs 2.1.287 or later</td></tr>
       <tr><th scope="row">Codex CLI</th><td>shell, MCP tools</td><td>trust the hooks once in /hooks</td></tr>
       <tr><th scope="row">Gemini CLI</th><td>shell, reads, search, MCP tools</td><td>shortened results arrive marked as blocked</td></tr>
       <tr><th scope="row">Cline</th><td>commands, reads, search</td><td>ranks fewer lines, to stay within three seconds</td></tr>
-      <tr><th scope="row">pi</th><td>bash, read, grep, find, ls</td><td></td></tr>
+      <tr><th scope="row">pi</th><td>bash, read, grep, find, ls, Office files, screenshots</td><td></td></tr>
       <tr><th scope="row">OpenCode</th><td>shell, read, grep, glob</td><td>version 2</td></tr>
       <tr class="partly"><th scope="rowgroup" colspan="3">In part</th></tr>
       <tr><th scope="row">Qwen Code</th><td>shell, reads, search, MCP tools</td><td>cannot shorten the output of failing commands</td></tr>
-      <tr><th scope="row">omp</th><td>bash, read</td><td>keeps omp’s own outlines and test summaries</td></tr>
+      <tr><th scope="row">omp</th><td>bash, read, MCP tools</td><td>keeps omp’s own outlines and test summaries</td></tr>
       <tr><th scope="row">Crush, any MCP client</th><td>tools of the MCP servers you proxy</td><td>built-in tools are not touched</td></tr>
     </tbody>
   </table></div>

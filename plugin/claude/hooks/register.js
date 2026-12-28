@@ -17,15 +17,46 @@ const READER = /(?:^|[\s;&|(])(?:cat|sed|nl|head|tail|bat|less|more)\s/
 
 const command = (name) => ['sh', '-c', launcher, name]
 
+const DOCUMENT = /\.(?:pdf|docx|pptx|xlsx|ipynb)$/i
+
+/** Whether Claude Code could not show the file, unlike one that is missing or that the user refused. */
+function isUnreadable(e, r) {
+  const said = (r.text ?? '').replaceAll(e.file_path, '')
+  return /cannot read binary|too (?:many|large)|exceeds/i.test(said) && !/permission|denied|refused|not allowed/i.test(said)
+}
+
+const NOTEBOOK_CHARS = 6000
+const RECALL = 'mcp__oracle-vector-agent__read_artifact'
+
+/** The text of an MCP result, which is a string or a list of blocks. */
+function mcpText(result) {
+  if (typeof result === 'string') return result
+  if (!Array.isArray(result)) return undefined
+  const texts = result.filter((block) => block?.type === 'text').map((block) => block.text)
+  return texts.length ? texts.join('\n') : undefined
+}
+
 /** Describe a tool call to the engine; undefined when it has no text to shape. */
 function describe(e, r) {
   // The tool's arguments are fields of the event itself.
   const base = { tool_call_id: e.tool_use_id }
+  // Claude Code sends every page of a PDF as text and as a picture, and cannot
+  // open Office files. The engine reads both, unless certain pages were asked for.
+  if (e.tool === 'Read' && DOCUMENT.test(e.file_path) && !e.pages && (r.isError ? isUnreadable(e, r) : r.result?.type === 'pdf')) {
+    return { ...base, tool: 'read', text: '', path: e.file_path }
+  }
+  // A short notebook is best as Claude Code shows it, with its pictures.
+  if (e.tool === 'Read' && r.result?.type === 'notebook') {
+    return (r.text?.length ?? 0) < NOTEBOOK_CHARS ? undefined : { ...base, tool: 'read', text: '', path: e.file_path }
+  }
   if (e.tool === 'Bash') {
     const text = r.isError ? r.text : [r.result?.stdout, r.result?.stderr].filter(Boolean).join('\n')
     return { ...base, tool: 'bash', text, command: e.command, purpose: e.description }
   }
   if (r.isError) return undefined
+  if (e.tool.startsWith('mcp__')) {
+    return { ...base, tool: 'mcp', text: mcpText(r.result), command: e.tool, path: typeof e.path === 'string' ? e.path : undefined }
+  }
   if (e.tool === 'Read') {
     const file = r.result?.file
     return {
@@ -62,6 +93,15 @@ function replace(e, r, text) {
     // in the text ("Exit code 1") and the error flag is lost.
     return { result: { stdout: text, stderr: '', interrupted: false, isImage: false } }
   }
+  if (e.tool.startsWith('mcp__')) {
+    if (typeof r.result === 'string') return { ...r, result: text }
+    const others = r.result.filter((block) => block?.type !== 'text')
+    return { ...r, result: [...others, { type: 'text', text }] }
+  }
+  if (e.tool === 'Read' && r.result?.type !== 'text') {
+    const numLines = text.split('\n').length
+    return { result: { type: 'text', file: { filePath: e.file_path, content: text, numLines, startLine: 1, totalLines: numLines } } }
+  }
   if (e.tool === 'Read') {
     // Claude Code numbers whatever a read returns, counting from startLine.
     const note = '[Condensed. Ignore the first number on each line; file line numbers follow it.]\n'
@@ -70,6 +110,20 @@ function replace(e, r, text) {
     return { ...r, result: { ...r.result, file } }
   }
   return { ...r, result: { ...r.result, content: text, numLines: text.split('\n').length } }
+}
+
+/** A picture that reads the same in a smaller size costs a third of the tokens. */
+async function fitImage($, e, r) {
+  const file = r.result.file
+  const run = await $.process.run(command('image-json'), {
+    stdin: JSON.stringify({
+      data: file.base64, path: e.file_path, tool_call_id: e.tool_use_id, session_id: session, model: await $.session.model(),
+    }),
+  })
+  const fitted = JSON.parse(run.stdout)
+  if (!fitted) return r
+  const dimensions = { ...file.dimensions, displayWidth: fitted.width, displayHeight: fitted.height }
+  return { ...r, result: { ...r.result, file: { ...file, base64: fitted.data, type: fitted.mime, dimensions } } }
 }
 
 export function register(on) {
@@ -106,13 +160,22 @@ export function register(on) {
     return next(e)
   })
 
-  on('tool.call', { tool: ['Bash', 'Read', 'Grep'] }, async ($, e, next) => {
+  on('tool.call', {}, async ($, e, next) => {
     const r = await next(e)
-    const input = describe(e, r)
-    if (typeof input?.text !== 'string') return r
-    // A short read matters once something was cut: it may show the omitted lines.
-    if (input.text.length < 800 && !CHECK.test(input.command ?? '') && !(cut && (e.tool === 'Read' || READER.test(input.command ?? '')))) return r
+    if (e.tool === RECALL) return r
+    if (e.tool === 'Read' && r.result?.type === 'image') {
+      try {
+        return await fitImage($, e, r)
+      } catch {
+        return r
+      }
+    }
     try {
+      const input = describe(e, r)
+      if (typeof input?.text !== 'string') return r
+      const opened = input.tool === 'read' && DOCUMENT.test(input.path)
+      // A short read matters once something was cut: it may show the omitted lines.
+      if (!opened && input.text.length < 800 && !CHECK.test(input.command ?? '') && !(cut && (e.tool === 'Read' || READER.test(input.command ?? '')))) return r
       const [said, cwd] = await Promise.all([lastSaid($, e.agentId), $.session.cwd()])
       const run = await $.process.run(command('shape-json'), {
         // The engine has one token size for every Claude model.

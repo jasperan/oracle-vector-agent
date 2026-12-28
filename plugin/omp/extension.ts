@@ -3,7 +3,7 @@
  *
  * Rewrites long `tool_result` text through the Python worker. omp outlines
  * source files, summarizes test runs, and caps searches itself, so only shell
- * output and whole-file reads are shaped. `local://` belongs to omp: the text
+ * output, whole-file reads, and MCP results are shaped. `local://` belongs to omp: the text
  * is also saved as an omp spill file, which omp's own tools can read. When
  * Oracle is not available, tool results stay as they are.
  */
@@ -30,7 +30,7 @@ const MAX_SPILL_BYTES = 4_000_000;
 
 /** Tool output, separated from what omp wrote around it. */
 interface Output {
-  tool: "bash" | "read";
+  tool: "bash" | "read" | "mcp";
   body: string;
   /** The `[path#tag]` line that omp's hashline edits refer to. */
   header?: string;
@@ -137,20 +137,24 @@ function splitNotices(lines: string[]): { body: string[]; notices: string[] } {
   return { body: lines.slice(0, end), notices: lines.slice(end).filter((line) => line.trim()) };
 }
 
-async function shellOutput(event: ToolResultEvent, ctx: ExtensionContext): Promise<Output | undefined> {
+/** The output of a command or of an MCP tool, whole even where omp cut it. */
+async function longOutput(tool: "bash" | "mcp", event: ToolResultEvent, ctx: ExtensionContext): Promise<Output | undefined> {
   // The model is already reading an original.
   if (stringField(event.input, "command")?.includes("local://")) return undefined;
   const meta = isRecord(event.details) ? event.details.meta : undefined;
   if (isRecord(meta) && meta.minimized) return undefined;
   const { body, notices } = splitNotices(contentText(event.content).split("\n"));
-  if (!isRecord(meta) || !meta.truncation) return { tool: "bash", body: body.join("\n"), notices };
+  const limits = isRecord(meta) && isRecord(meta.limits) ? meta.limits : {};
+  // omp left out the middle, or the ends of long lines, which breaks JSON.
+  const cut = (isRecord(meta) && meta.truncation) || limits.columnTruncated;
+  if (!cut) return { tool, body: body.join("\n"), notices };
 
-  // omp cut this output. Rank all of it, or a failure in the middle is lost.
-  const spill = stringField(meta.truncation, "artifactId");
+  // Rank all of it, or a failure in the middle is lost.
+  const spill = stringField(cut, "artifactId");
   const file = spill && (await ctx.sessionManager.getArtifactPath(spill));
   if (!file || (await stat(file)).size > MAX_SPILL_BYTES) return undefined;
   return {
-    tool: "bash",
+    tool,
     body: await readFile(file, "utf8"),
     // The notice about the cut names the spill file; the new footer does too.
     notices: notices.filter((line) => !line.includes("local://")),
@@ -220,8 +224,13 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
     if (paused || event.parentToolCallId || leftAlone(ctx)) return undefined;
     const viewer = afterHours(pi, ctx);
     countRecall(event, ctx);
+    const mcp = event.toolName.startsWith("mcp__");
     const output =
-      event.toolName === "bash" ? await shellOutput(event, ctx) : event.toolName === "read" ? fileRead(event) : undefined;
+      event.toolName === "bash" || mcp
+        ? await longOutput(mcp ? "mcp" : "bash", event, ctx)
+        : event.toolName === "read"
+          ? fileRead(event)
+          : undefined;
     const others = event.content.filter((part) => part.type !== "text");
     if (!output) {
       reopenedLines(event, ctx);
@@ -232,8 +241,8 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
     const input: ToolResult = {
       tool: output.tool,
       text: output.body,
-      command: output.tool === "bash" ? stringField(event.input, "command") : undefined,
-      path: isRecord(event.details) ? stringField(event.details.readTarget, "path") : undefined,
+      command: mcp ? event.toolName : output.tool === "bash" ? stringField(event.input, "command") : undefined,
+      path: mcp ? stringField(event.input, "path") : isRecord(event.details) ? stringField(event.details.readTarget, "path") : undefined,
       tool_call_id: event.toolCallId,
       // omp already cut what is in a spill file; claim only what is cut now.
       shown_chars: output.spill ? contentText(event.content).length : undefined,
@@ -254,9 +263,17 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
       const note = outcome.text.slice(0, outcome.text.length - output.body.length);
       return { content: [{ type: "text", text: note + contentText(event.content) }, ...others] };
     }
+    if (outcome && !outcome.artifact_ref && outcome.steps.includes("unwrapped")) {
+      // The same text without the JSON around it: nothing to refer to.
+      const text = [outcome.text, ...output.notices].join("\n");
+      return text.length < contentText(event.content).length ? { content: [{ type: "text", text }, ...others] } : undefined;
+    }
     const footer = outcome?.artifact_ref ? outcome.text.lastIndexOf(`\nFull output: ${outcome.artifact_ref}`) : -1;
     if (!outcome || footer < 0) return undefined;
-    const spill = output.spill ?? (await ctx.sessionManager.saveArtifact(output.body));
+    // The lines that the shaped text names are those of what the engine stored.
+    const spill = outcome.original
+      ? await ctx.sessionManager.saveArtifact(outcome.original)
+      : (output.spill ?? (await ctx.sessionManager.saveArtifact(output.body)));
     if (!spill) return undefined;
     const text = [
       ...(output.header ? [output.header] : []),

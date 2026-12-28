@@ -6,7 +6,7 @@
 
 <p><strong>Your coding agent does not need to read 454 passing tests.</strong></p>
 
-<p>A plugin for coding agents: Claude Code, Codex, Gemini CLI, Cline, pi and OpenCode, and in part Qwen Code, omp and Crush. It shortens long test reports, logs and files before the model reads them, and keeps the originals in your own Oracle AI Database, one read away.</p>
+<p>A plugin for coding agents: Claude Code, Codex, Gemini CLI, Cline, pi and OpenCode, and in part Qwen Code, omp and Crush. It shortens long test reports, logs, files and MCP results before the model reads them, and keeps the originals in your own Oracle AI Database, one read away.</p>
 
 <p>
 <a href="https://jasperan.github.io/oracle-vector-agent/"><b>Try the demo</b></a> ·
@@ -133,27 +133,32 @@ A log is the simple case. Each kind of output has its own rules. The test report
 | --- | --- | ---: | ---: | ---: | --- |
 | `pytest -v`, 463 tests | Find and fix the failing tests | 43,501 | **6,146** | −86% | all nine failures and the summary |
 | `cat app.log`, 240 lines | Did the nightly backup finish? | 9,713 | **1,278** | −87% | the answer, the error, what is around them |
-| JSON, 80 orders | Which order failed? | 9,006 | **410** | −95% | the failed order, the last one, and the first eight |
-| a source file, 422 lines | How big is the budget for a test report? | 16,226 | **2,383** | −85% | the constants and code that say it, and declarations |
+| JSON, 80 orders | Which order failed? | 9,006 | **2,234** | −75% | every order, in a table |
+| a source file, 582 lines | How big is the budget for a test report? | 24,203 | **3,496** | −86% | the constants and code that say it, and declarations |
+| `docker build` that fails | Which step broke the build, and why? | 25,238 | **2,590** | −90% | the error with its traceback, and what each step was |
+| 30 GitHub issues over MCP | Which of them are pull requests? | 161,369 | **8,948** | −94% | every issue with author, labels, dates, and how it starts |
+
+It also opens PDF, Word, PowerPoint and Excel files, shows notebooks by cell, keeps every button of a short web page, and shrinks screenshots for Claude when the text stays readable. [What it does with each kind, and how I tested that the answer survives](docs/FILTERS.md).
 
 <details>
-<summary><b>The JSON</b>: 562 lines become a small table, with the failed order in it</summary>
+<summary><b>The JSON</b>: 562 lines become a small table</summary>
 
 ```text
-(80 rows) id|customer|total_cents|currency|status
-4100|customer-0|900|EUR|paid
-4101|customer-1|1037|EUR|paid
-4102|customer-2|1174|EUR|paid
-4103|customer-3|1311|EUR|paid
-4104|customer-4|1448|EUR|paid
-4105|customer-5|1585|EUR|paid
-4106|customer-6|1722|EUR|paid
-4107|customer-7|1859|EUR|paid
-4152|customer-1|8024|EUR|failed
-4179|customer-11|11723|EUR|paid
-… [70 rows omitted]
+(80 rows) id|customer|total_cents|status
+4100|customer-0|900|paid
+4101|customer-1|1037|paid
+4102|customer-2|1174|paid
+    ⋮
+4151|customer-0|7887|paid
+4152|customer-1|8024|failed
+4153|customer-2|8161|paid
+    ⋮
+4179|customer-11|11723|paid
+Same in every row: currency=EUR
 Full output: local://000001.log:1-562
 ```
+
+<sub>Shortened here at the ⋮ marks. The model gets all 80 rows.</sub>
 
 </details>
 
@@ -162,26 +167,26 @@ Full output: local://000001.log:1-562
 
 ```text
     ⋮
-  71| TEST_BUDGET = 1100
-  72| TEST_BUDGET_PER_FAILURE = 450
-  73| TEST_BUDGET_MAX = 9000
+  85| TEST_BUDGET = 1100
+  86| TEST_BUDGET_PER_FAILURE = 450
+  87| TEST_BUDGET_MAX = 9000
     ⋮
-… [lines 278-294 omitted]
- 295|         # `go test` prints only "ok <package>" lines when everything passes.
- 296|         blocked.clear()
- 297|     failures = max(failures, sum(1 for line in lines if line.startswith("FAILED ") or "--- FAIL" in line))
- 298|     return select_evidence(
- 299|         lines,
- 300|         priorities,
- 301|         SelectionPolicy(
- 302|             budget_chars=min(TEST_BUDGET_MAX, TEST_BUDGET + TEST_BUDGET_PER_FAILURE * failures),
- 303|             neighbor_radius=2,
- 304|             mandatory=mandatory | exit_status,
-… [lines 305-423 omitted]
-Full output: local://000001.log:1-423
+… [lines 331-347 omitted]
+ 348|         # `go test` prints only "ok <package>" lines when everything passes.
+ 349|         blocked.clear()
+ 350|     failures = max(failures, sum(1 for line in lines if line.startswith("FAILED ") or "--- FAIL" in line))
+ 351|     return select_evidence(
+ 352|         lines,
+ 353|         priorities,
+ 354|         SelectionPolicy(
+ 355|             budget_chars=min(TEST_BUDGET_MAX, TEST_BUDGET + TEST_BUDGET_PER_FAILURE * failures),
+ 356|             neighbor_radius=2,
+ 357|             mandatory=mandatory | exit_status,
+    ⋮
+Full output: local://000001.log:1-583
 ```
 
-<sub>Shortened here at the ⋮ marks. The model gets 51 lines of the file.</sub>
+<sub>Shortened here at the ⋮ marks.</sub>
 
 </details>
 
@@ -274,14 +279,14 @@ Ranking a long result inside Oracle AI Database takes a median of 1.1 s on a bus
 
 | Agent | What it shortens | Know before you install |
 | --- | --- | --- |
-| **Claude Code** | Bash, Read, Grep | needs 2.1.287 or later |
+| **Claude Code** | Bash, Read, Grep, MCP tools, documents, screenshots | needs 2.1.287 or later |
 | **Codex CLI** | shell, MCP tools | trust the hooks once in `/hooks`; exit codes are not in the hook event |
 | **Gemini CLI** | shell, reads, search, MCP tools | shortened results arrive marked as blocked, with a note that they are not |
 | **Cline** | commands, reads, search | hooks get three seconds, so it ranks fewer lines |
-| **pi** | bash, read, grep, find, ls | |
+| **pi** | bash, read, grep, find, ls, documents, screenshots | |
 | **OpenCode** | shell, read, grep, glob | version 2 |
 | **Qwen Code** (in part) | shell, reads, search, MCP tools | output of failing commands cannot be replaced |
-| **omp** (in part) | bash, read | omp already outlines source files, summarizes test runs, and caps searches, so those stay as omp made them |
+| **omp** (in part) | bash, read, MCP tools | omp already outlines source files, summarizes test runs, and caps searches, so those stay as omp made them |
 | **Crush**, any MCP client (in part) | tools of the MCP servers you proxy | built-in tools stay as they are |
 
 Each was run end to end with its real binary: Claude Code and omp with a real model, the others with a scripted one. [Details and limits](docs/HARNESS-PLUGINS.md).
@@ -337,6 +342,11 @@ Oracle Vector Agent savings, all sessions since 2026-12-22
   Tool           Results   Shaped        Before         After    Cut
   bash                70       58        81,920        14,336    82%
   read                22       12        20,480         6,144    70%
+
+  What was cut       Results         Saved    Cut
+  Test reports            31        45,056    88%
+  JSON, tables            12        14,336    83%
+  Source files             9         9,216    72%
 ```
 
 In pi and omp, `/ova-stats` compares this session with all time. In omp, `/oracle-vector-agent off` leaves tool output alone and stores nothing until you turn it `on` or restart.
@@ -352,6 +362,7 @@ In pi and omp, `/ova-stats` compares this session with all time. In omp, `/oracl
 | | |
 | --- | --- |
 | [`prompt.md`](prompt.md) | Setup instructions for agents |
+| [`docs/FILTERS.md`](docs/FILTERS.md) | What is shortened, how, and how much of the answer survives |
 | [`docs/HARNESS-PLUGINS.md`](docs/HARNESS-PLUGINS.md) | Every agent: install, limits, configuration |
 | [`docs/PLUGIN-ORACLE.md`](docs/PLUGIN-ORACLE.md) | Engine, schema, models, privileges |
 | [`python/README.md`](python/README.md) | Python API |
@@ -367,6 +378,8 @@ In pi and omp, `/ova-stats` compares this session with all time. In omp, `/oracl
 | [`langchain-oracledb`](https://github.com/oracle/langchain-oracle/tree/main/libs/oracledb) | Optional `OracleVS` recall for long lists |
 | [`langgraph-oracledb`](https://github.com/oracle/langchain-oracle/tree/main/libs/langgraph-oracledb) | `OracleSaver` checkpoints and `OracleStore` plans for LangGraph apps |
 | [`onnx2oracle`](https://github.com/jasperan/onnx2oracle) | Loads open-source ONNX embedding and reranker models into Oracle |
+| [`pypdf`](https://github.com/py-pdf/pypdf) | Reads the text of PDF files |
+| [Pillow](https://python-pillow.github.io/) | Measures and shrinks screenshots |
 
 Default in-database models:
 

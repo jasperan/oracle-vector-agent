@@ -159,6 +159,16 @@ def handle(agent: VectorAgent, request: dict[str, Any]) -> Any:
         return dataclasses.asdict(outcome)
     if op == "observe":
         return {"note": agent.observe(request["input"], session_id=session_id)}
+    if op == "fit_image":
+        fitted = agent.fit_image(
+            request["data"],
+            path=request.get("path"),
+            tool_call_id=request.get("tool_call_id"),
+            session_id=session_id,
+            input_price=request.get("input_price"),
+            model=request.get("model"),
+        )
+        return dataclasses.asdict(fitted) if fitted else None
     if op == "reopened":
         agent.record_reopened(request["input"], session_id=session_id)
         return None

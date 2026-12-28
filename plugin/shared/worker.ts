@@ -44,6 +44,18 @@ export interface ShapeOutcome {
   in_tokens: number;
   out_tokens: number;
   artifact_ref: string | null;
+  /** What was stored, when that is not the text that was sent. Line numbers in `text` are about it. */
+  original?: string | null;
+}
+
+/** A picture that reads the same as the original, in fewer pixels. */
+export interface FittedImage {
+  data: string;
+  mime: string;
+  width: number;
+  height: number;
+  original_width: number;
+  original_height: number;
 }
 
 export interface Artifact {
@@ -146,9 +158,12 @@ export function isCheck(command: string | undefined): boolean {
 /** A program that prints files, somewhere in a shell command. */
 const READER = /(?:^|[\s;&|(])(?:cat|sed|nl|head|tail|bat|less|more)\s/;
 
+/** The engine opens these itself, so it does not matter what the harness showed. */
+const DOCUMENT = /\.(?:pdf|docx|pptx|xlsx)$/i;
+
 /** Mirrors the engine's own minimum, to skip a pointless round trip. */
-export function worthShaping(text: string, command?: string): boolean {
-  if (text.length >= 4000 || isCheck(command)) return true;
+export function worthShaping(text: string, command?: string, path?: string): boolean {
+  if (text.length >= 4000 || isCheck(command) || DOCUMENT.test(path ?? "")) return true;
   return text.length >= 800 && text.split("\n", 20).length === 20;
 }
 
@@ -351,7 +366,7 @@ export class VectorAgentWorker {
    */
   async shape(input: ToolResult, context: ShapeContext = {}): Promise<ShapeOutcome | undefined> {
     const sessionId = context.sessionId ?? this.sessionId;
-    if (!worthShaping(input.text, input.command)) {
+    if (!worthShaping(input.text, input.command, input.tool === "read" ? input.path : undefined)) {
       this.reopened(input, sessionId);
       return undefined;
     }
@@ -368,6 +383,21 @@ export class VectorAgentWorker {
       return outcome.steps.length > 0 ? outcome : undefined;
     } catch (error) {
       this.#log(`kept the original output: ${String(error)}`);
+      return undefined;
+    }
+  }
+
+  /** `undefined` means: keep the picture, because a smaller one would lose something or save nothing. */
+  async fitImage(
+    data: string,
+    context: { path?: string; toolCallId?: string; inputPrice?: number; model?: string },
+  ): Promise<FittedImage | undefined> {
+    try {
+      const { path, toolCallId, inputPrice, model } = context;
+      const payload = { data, path, tool_call_id: toolCallId, input_price: inputPrice, model };
+      return (await this.#request<FittedImage | null>("fit_image", payload)) ?? undefined;
+    } catch (error) {
+      this.#log(`kept the original picture: ${String(error)}`);
       return undefined;
     }
   }

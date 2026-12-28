@@ -6,8 +6,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { VectorAgentWorker, inputPrice, isCheck, isExcluded, savingsText, worthShaping } from "../shared/worker.ts";
 
@@ -52,25 +54,87 @@ test("checks reach the worker however short their output is", () => {
   for (const command of ["cat pytest.out", "npm install", "git status", undefined]) assert.ok(!isCheck(command), command);
 });
 
-/** Load the Claude Code mod and run one Bash call through it. */
-async function claudeBash(command, stdout, messages) {
+/** Load the Claude Code mod and run one tool call through it. */
+async function claudeCall(event, result, { messages = [], reply = { text: "NOTE" } } = {}) {
   const hooks = new Map();
   const { register } = await import("../claude/hooks/register.js");
   register((name, matcher, hook) => hooks.set(name, hook ?? matcher));
   const sent = [];
   const $ = {
-    session: { cwd: async () => "/work", messages: async () => messages },
+    session: { cwd: async () => "/work", messages: async () => messages, model: async () => "claude-opus-5-6" },
     process: {
       run: async (_argv, options) => {
         sent.push(JSON.parse(options.stdin));
-        return { stdout: JSON.stringify({ text: "NOTE" }), exitCode: 0 };
+        return { stdout: JSON.stringify(reply), exitCode: 0 };
       },
     },
   };
-  const event = { tool: "Bash", tool_use_id: "t1", command, description: "Run the tests" };
-  const answer = await hooks.get("tool.call")($, event, async () => ({ result: { stdout, stderr: "" } }));
+  const answer = await hooks.get("tool.call")($, { tool_use_id: "t1", ...event }, async () => result);
   return { answer, sent };
 }
+
+const claudeBash = (command, stdout, messages) =>
+  claudeCall({ tool: "Bash", command, description: "Run the tests" }, { result: { stdout, stderr: "" } }, { messages });
+
+test("Claude Code: shapes MCP results and keeps their other blocks", async () => {
+  const event = { tool: "mcp__github__get_file_contents", path: "src/a.py" };
+  const picture = { type: "image", source: {} };
+  const text = "x\n".repeat(1000);
+  const { answer, sent } = await claudeCall(event, { result: [{ type: "text", text }, picture] });
+  assert.deepEqual(answer.result, [picture, { type: "text", text: "NOTE" }]);
+  assert.deepEqual([sent[0].input.tool, sent[0].input.command, sent[0].input.path], ["mcp", event.tool, "src/a.py"]);
+  assert.equal((await claudeCall(event, { result: text })).answer.result, "NOTE");
+  // An error, a picture alone, and what the agent just recalled stay as they are.
+  const recall = { tool: "mcp__oracle-vector-agent__read_artifact" };
+  for (const [call, result] of [[event, { isError: true, text, result: text }], [event, { result: [picture] }], [recall, { result: text }]]) {
+    const { answer, sent } = await claudeCall(call, result);
+    assert.equal(answer, result);
+    assert.equal(sent.length, 0);
+  }
+});
+
+test("Claude Code: opens documents that it would send as pictures or not at all", async () => {
+  const pdf = { result: { type: "pdf", file: { base64: "" } } };
+  const { answer, sent } = await claudeCall({ tool: "Read", file_path: "/a.PDF" }, pdf);
+  assert.equal(answer.result.type, "text");
+  assert.equal(answer.result.file.content, "NOTE");
+  assert.equal(sent[0].input.text, "");
+  const refused = { isError: true, text: "This tool cannot read binary files." };
+  assert.equal((await claudeCall({ tool: "Read", file_path: "/a.docx" }, refused)).answer.result.file.content, "NOTE");
+  const notebook = (size) => ({ text: "c".repeat(size), result: { type: "notebook", file: { cells: [] } } });
+  assert.equal((await claudeCall({ tool: "Read", file_path: "/a.ipynb" }, notebook(9000))).answer.result.file.content, "NOTE");
+  // The agent asked for certain pages, the notebook is short, or the engine could not open it.
+  for (const [event, result, reply] of [
+    [{ file_path: "/a.pdf", pages: "3" }, pdf],
+    [{ file_path: "/a.ipynb" }, notebook(900)],
+    [{ file_path: "/a.ipynb" }, { result: { type: "notebook" } }],
+    [{ file_path: "/exceeds/a.pdf" }, { isError: true, text: "Permission to read /exceeds/a.pdf has been denied." }],
+    [{ file_path: "/scan.pdf" }, pdf, { text: null }],
+  ]) {
+    assert.equal((await claudeCall({ tool: "Read", ...event }, result, reply && { reply })).answer, result);
+  }
+});
+
+test("Claude Code: replaces a picture only with one that fits", async () => {
+  const shot = { result: { type: "image", file: { base64: "big", type: "image/png", dimensions: { displayWidth: 2569, displayHeight: 1456 } } } };
+  const event = { tool: "Read", file_path: "/shot.png" };
+  const reply = { data: "small", mime: "image/png", width: 1456, height: 825 };
+  const { answer, sent } = await claudeCall(event, shot, { reply });
+  assert.equal(sent[0].model, "claude-opus-5-6");
+  assert.equal(answer.result.file.base64, "small");
+  assert.deepEqual(answer.result.file.dimensions, { displayWidth: 1456, displayHeight: 825 });
+  assert.equal((await claudeCall(event, shot, { reply: null })).answer, shot);
+});
+
+test("the launcher answers a picture request", oracle, () => {
+  // One gray pixel is nothing to shrink; the answer is `null`, and not a usage error.
+  const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==";
+  const run = spawnSync(fileURLToPath(new URL("../bin/oracle-vector-agent", import.meta.url)), ["image-json"], {
+    input: JSON.stringify({ data, path: "a.png", tool_call_id: "t", session_id: "launcher", model: "claude-opus-5-6" }),
+    encoding: "utf8",
+  });
+  assert.equal(run.stdout.trim(), "null", run.stderr);
+});
 
 test("Claude Code: sends short checks with the agent's latest message", async () => {
   const messages = [
@@ -302,6 +366,25 @@ test("omp: shapes shell output and keeps the exit code", oracle, async () => {
   assert.match(shaped, /\[exit code 3\]\nFull output: local:\/\/0\.log$/);
   assert.ok(shaped.length < log.length * 0.2);
   assert.equal(omp.saved(0), log.trimEnd());
+  omp.close();
+});
+
+test("omp: reads an MCP result whole although omp cut its long lines", oracle, async () => {
+  const omp = await ompSession("Which service is down?");
+  const rows = Array.from({ length: 60 }, (_, i) => ({ name: `service-${i}`, state: i === 40 ? "down" : "up", note: "words ".repeat(30) }));
+  const text = JSON.stringify(rows, null, 2);
+  // omp prints the text of an MCP result and then the same again as JSON, on one line.
+  const whole = `${text}\n\`\`\`json\n${JSON.stringify({ content: text })}\n\`\`\``;
+  const spill = await omp.save(whole);
+  const clipped = whole.split("\n").map((line) => (line.length > 256 ? `${line.slice(0, 255)}…` : line)).join("\n");
+  const details = { meta: { limits: { columnTruncated: { maxColumn: 256, unit: "bytes", artifactId: spill } } } };
+  const notice = `[Some lines truncated to 256 bytes. Use local://${spill}.log:raw:9-9 to read line 9 whole]`;
+  const patch = await omp.result("bash", { command: "mcp-ops list_services" }, `${clipped}\n${notice}`, { details });
+  const shaped = textOf(patch.content);
+  assert.match(shaped, /\(60 rows\)/);
+  assert.match(shaped, /service-40\|down/);
+  assert.match(shaped, /The same follows as JSON/);
+  assert.ok(shaped.endsWith(`Full output: local://${spill}.log`));
   omp.close();
 });
 
