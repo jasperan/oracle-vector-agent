@@ -284,6 +284,8 @@ def test_agent_memory_recall(oracle_conn, session_id):
     )
     results = agent.recall("token refresh", max_results=3)
     assert any("token refresh" in result["content"] for result in results)
+    # A session that has stored nothing yet finds it too.
+    assert any("token refresh" in result["content"] for result in agent.recall("token refresh", session_id=f"{session_id}-new"))
 
 
 @pytest.fixture

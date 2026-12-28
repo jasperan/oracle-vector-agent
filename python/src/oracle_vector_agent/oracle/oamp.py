@@ -120,6 +120,7 @@ class OracleMemoryAdapter:
         )
 
     def recall(self, query: str, session_id: str, *, max_results: int = 8) -> list[dict[str, Any]]:
+        self._thread(session_id)  # a search from a session that stored nothing yet needs its thread
         results = self.memory.search(query, thread_id=thread_id_for(session_id), max_results=max_results)
         return [
             {
