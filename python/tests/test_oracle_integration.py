@@ -156,6 +156,20 @@ def test_a_check_is_compared_and_its_fix_remembered(agent, tmp_path, monkeypatch
     assert "went away after the change below" in again.text
 
 
+def test_runs_and_fixes_move_to_a_new_name(oracle_conn, session_id):
+    store = OracleArtifactStore(oracle_conn)
+    failure = {"name": "t", "error": "KeyError: 'eu'"}
+    for place in (session_id, f"{session_id}-other"):
+        store.save_run(session_id, place, "pytest", {"in": place})
+        store.save_fix(place, [failure], ["a.py"], place)
+    store.rename_project(session_id, session_id, f"{session_id}-new", f"{session_id}-new")
+    assert store.last_run(session_id, "pytest") is None
+    assert store.find_fix(session_id, "t", failure["error"], any_name=False) is None
+    for place, was in ((f"{session_id}-new", session_id), (f"{session_id}-other", f"{session_id}-other")):
+        assert store.last_run(place, "pytest")[0] == {"in": was}
+        assert store.find_fix(place, "t", failure["error"], any_name=False)["diff"] == was
+
+
 def test_read_backs_carry_what_the_cut_was_based_on(agent, session_id):
     shaped = agent.shape(
         {"tool": "bash", "command": "cat app.log", "text": log_output(), "purpose": "Finding the refresh error"},

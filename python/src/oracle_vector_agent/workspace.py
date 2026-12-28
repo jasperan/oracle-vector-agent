@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from .oracle.config import home_dir
 logger = logging.getLogger(__name__)
 
 TIMEOUT_SECONDS = 4
+ROOT_TIMEOUT_SECONDS = 1
 MAX_UNTRACKED_FILES = 500
 MAX_UNTRACKED_BYTES = 256 * 1024
 _SECRET_FILE_RE = re.compile(r"(?:^|/)(?:\.env[^/]*|id_[a-z0-9]+|[^/]*\.(?:pem|key|p12|pfx|jks))$", re.IGNORECASE)
@@ -34,19 +36,51 @@ _CONFIG = [
 
 @dataclass(frozen=True)
 class Workspace:
-    """``project`` is shared by all worktrees of a repository."""
+    """A checkout. ``project`` is shared by all worktrees and clones of a repository.
+
+    Containers often share a path such as ``/app``, so a path alone names
+    neither. ``former`` holds the worktree and project names this checkout may
+    have been recorded under before.
+    """
 
     root: Path
+    worktree: str
     project: str
     index: Path
     objects: Path
+    former: tuple[tuple[str, str], ...]
 
     @property
     def store(self) -> Path:
-        return home_dir() / "snapshots" / hashlib.sha256(str(self.root).encode()).hexdigest()[:16]
+        return _store(self.worktree)
 
 
-def _git(cwd: Path | str, *args: str, env: dict[str, str] | None = None, stdin: bytes | None = None) -> bytes:
+def _store(worktree: str) -> Path:
+    return home_dir() / "snapshots" / hashlib.sha256(worktree.encode()).hexdigest()[:16]
+
+
+def _home_id() -> str:
+    """A random name for this installation, which a container does not share with the next."""
+    path = home_dir() / "id"
+    try:
+        return path.read_text(encoding="ascii")
+    except FileNotFoundError:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Linked into place whole, so that two processes agree on the first one.
+    draft = path.with_name(f"id.{uuid.uuid4().hex}")
+    draft.write_text(uuid.uuid4().hex, encoding="ascii")
+    try:
+        os.link(draft, path)
+    except FileExistsError:
+        pass
+    finally:
+        draft.unlink()
+    return path.read_text(encoding="ascii")
+
+
+def _git(
+    cwd: Path | str, *args: str, env: dict[str, str] | None = None, stdin: bytes | None = None, timeout: float = TIMEOUT_SECONDS
+) -> bytes:
     # A harness may itself run inside a git hook, whose variables name another index.
     clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     result = subprocess.run(
@@ -56,10 +90,27 @@ def _git(cwd: Path | str, *args: str, env: dict[str, str] | None = None, stdin: 
         input=stdin,
         stdin=subprocess.DEVNULL if stdin is None else None,
         capture_output=True,
-        timeout=TIMEOUT_SECONDS,
+        timeout=timeout,
         check=True,
     )
     return result.stdout
+
+
+_too_long: set[str] = set()
+
+
+def _first_commit(root: str, common: str) -> str | None:
+    """The commit a repository began with, the same in every clone; ``None`` if there is none to tell."""
+    if common in _too_long:
+        return None
+    try:
+        return os.fsdecode(_git(root, "rev-list", "--first-parent", "--max-parents=0", "HEAD", timeout=ROOT_TIMEOUT_SECONDS)).strip()
+    except subprocess.TimeoutExpired:
+        # Millions of commits. Not worth the wait again.
+        _too_long.add(common)
+    except (OSError, subprocess.SubprocessError):
+        pass  # No commit yet.
+    return None
 
 
 def locate(cwd: str | None) -> Workspace | None:
@@ -69,12 +120,38 @@ def locate(cwd: str | None) -> Workspace | None:
     try:
         found = _git(
             cwd, "rev-parse", "--path-format=absolute",
-            "--show-toplevel", "--git-common-dir", "--git-path", "index", "--git-path", "objects",
+            "--show-toplevel", "--git-common-dir", "--git-path", "index", "--git-path", "objects", "--is-shallow-repository",
         )
+        home = _home_id()
     except (OSError, subprocess.SubprocessError):
         return None
-    root, common, index, objects = os.fsdecode(found).splitlines()
-    return Workspace(Path(root), common, Path(index), Path(objects))
+    root, common, index, objects, shallow = os.fsdecode(found).splitlines()
+    # A shallow clone begins wherever it was cut.
+    first = _first_commit(root, common) if shallow == "false" else None
+    here = f"{home}:{common}"
+    project = first or here
+    # Up to version 0.5.0 the paths were the names.
+    former = [(root, common)]
+    if first:
+        former.insert(0, (f"{here}:{root}", here))
+    worktree = f"{first}:{home}:{root}" if first else f"{here}:{root}"
+    return Workspace(Path(root), worktree, project, Path(index), Path(objects), tuple(former))
+
+
+def claim_former_store(workspace: Workspace) -> tuple[str, str] | None:
+    """Take over the snapshots this checkout has under a former name, and return that name.
+
+    Only a checkout that has them is known to be the one recorded under it.
+    """
+    if workspace.store.exists():
+        return None
+    for name in workspace.former:
+        try:
+            _store(name[0]).rename(workspace.store)
+        except OSError:
+            continue
+        return name
+    return None
 
 
 def _environment(workspace: Workspace) -> dict[str, str]:

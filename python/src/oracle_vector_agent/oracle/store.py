@@ -170,6 +170,20 @@ class OracleArtifactStore:
             )
             c.commit()
 
+    def rename_project(self, old_worktree: str, old_project: str, worktree: str, project: str) -> None:
+        with acquire(self.conn) as c:
+            cur = c.cursor()
+            for table, column, old, new in (
+                ("vector_agent_runs", "worktree", old_worktree, worktree),
+                ("vector_agent_fixes", "project", old_project, project),
+            ):
+                cur.execute(
+                    f"UPDATE {table} SET {column} = :new WHERE {column} = :old",
+                    new=fit_bytes(new, 1000),
+                    old=fit_bytes(old, 1000),
+                )
+            c.commit()
+
     def save_fix(self, project: str, failures: list[dict[str, str]], files: list[str], diff: str) -> None:
         with acquire(self.conn) as c:
             c.cursor().execute(

@@ -40,6 +40,7 @@ class RunStore(Protocol):
     def last_run(self, worktree: str, family: str) -> tuple[dict[str, Any], datetime, str] | None: ...
     def save_run(self, session_id: str, worktree: str, family: str, state: dict[str, Any]) -> None: ...
     def save_fix(self, project: str, failures: list[dict[str, str]], files: list[str], diff: str) -> None: ...
+    def rename_project(self, old_worktree: str, old_project: str, worktree: str, project: str) -> None: ...
     def find_fix(self, project: str, name: str, error: str, *, any_name: bool) -> dict[str, Any] | None: ...
 
 
@@ -211,7 +212,9 @@ def observe(input_: ShapeInput, session_id: str, store: RunStore) -> str:
     except ValueError:
         folder = "."
     family = check.family if folder == "." else f"{folder}: {check.family}"
-    worktree = str(place.root)
+    worktree = place.worktree
+    if former := workspace.claim_former_store(place):
+        store.rename_project(*former, worktree, place.project)
     tree = workspace.snapshot(place)
     last = store.last_run(worktree, family)
     notes = []

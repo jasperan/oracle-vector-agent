@@ -1,6 +1,6 @@
 [project]
 name = "oracle-vector-agent"
-version = "0.5.0"
+version = "0.5.1"
 description = "Shortens test reports, build logs, GitHub issues, web pages and files before your coding agent's model reads them. The originals stay in Oracle AI Database, one read away."
 readme = "README.md"
 license = "MIT"

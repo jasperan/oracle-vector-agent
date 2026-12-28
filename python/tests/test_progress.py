@@ -24,6 +24,12 @@ class MemoryStore:
         then = datetime.now(timezone.utc) - timedelta(minutes=4)
         self.runs[worktree, family] = (json.loads(json.dumps(state)), then, session_id)
 
+    def rename_project(self, old_worktree, old_project, worktree, project):
+        self.runs = {(worktree if place == old_worktree else place, family): run for (place, family), run in self.runs.items()}
+        for fix in self.fixes:
+            if fix["project"] == old_project:
+                fix["project"] = project
+
     def save_fix(self, project, failures, files, diff):
         self.fixes.append({"project": project, "failures": failures, "files": files, "diff": diff})
 
@@ -205,6 +211,59 @@ def test_worktrees_share_fixes_but_not_runs(check, repo, tmp_path):
     check({})
     check({}, cwd=tmp_path / "other")
     assert "Seen before" in check(ROUND, cwd=tmp_path / "other")
+
+
+def test_other_repositories_at_the_same_path_are_other_projects(check, repo, tmp_path, monkeypatch):
+    check(ROUND)
+    fix(repo)
+    check({})
+    # Another container: its own home, and another project at the same path.
+    monkeypatch.setenv("ORACLE_VECTOR_AGENT_HOME", str(tmp_path / "home2"))
+    repo.rename(tmp_path / "first")
+    (repo / "src").mkdir(parents=True)
+    git(repo, "init", "-q")
+    assert check(ROUND) == ""
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "another")
+    note = check(ROUND)
+    assert "Compared" in note and "Seen before" not in note
+
+
+def test_a_clone_elsewhere_knows_the_fixes_but_not_the_last_run(check, repo, tmp_path, monkeypatch):
+    check(ROUND)
+    fix(repo)
+    check({})
+    monkeypatch.setenv("ORACLE_VECTOR_AGENT_HOME", str(tmp_path / "home2"))
+    for name, options in (("clone", []), ("shallow", ["--depth=1"])):
+        git(tmp_path, "clone", "-q", *options, f"file://{repo}", name)
+        repo.rename(tmp_path / f"away-{name}")
+        (tmp_path / name).rename(repo)
+        note = check(ROUND)
+        assert "Compared" not in note
+        assert ("Seen before" in note) == (name == "clone")
+        repo.rename(tmp_path / f"done-{name}")
+        (tmp_path / f"away-{name}").rename(repo)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_records_under_a_path_move_to_the_checkout_that_made_them(check, repo, known):
+    place = workspace.locate(str(repo))
+    check(ROUND)
+    fix(repo)
+    check({})
+    # As version 0.5.0 left them.
+    check.store.rename_project(place.worktree, place.project, str(repo), str(repo / ".git"))
+    legacy = workspace._store(str(repo))
+    place.store.rename(legacy if known else legacy.with_name("elsewhere"))
+    note = check(ROUND)
+    assert ("Compared" in note) == ("Seen before" in note) == known
+
+
+def test_a_history_too_long_to_walk_falls_back_to_the_path(check, repo, monkeypatch):
+    monkeypatch.setattr(workspace, "ROOT_TIMEOUT_SECONDS", 0)
+    monkeypatch.setattr(workspace, "_too_long", set())
+    check(ROUND)
+    assert "Compared" in check(ROUND)
+    assert workspace.locate(str(repo)).project.endswith(":" + str(repo / ".git"))
 
 
 def test_outside_a_repository_nothing_is_recorded(check, tmp_path):
