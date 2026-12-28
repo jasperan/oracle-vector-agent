@@ -1,6 +1,6 @@
 These instructions set up Oracle Vector Agent for the coding agent you are running in. It shortens long tool results with a ranker that runs inside Oracle AI Database, keeps failures and task-relevant lines, and stores every original so omitted lines can be read back.
 
-Run every command yourself. Step 2 is the only question for the user.
+Run every command yourself. Everything is installed without questions: the database container, the models, and the plugin.
 
 - Install the checkout
 - Choose the database
@@ -28,13 +28,9 @@ fi
 
 ## 2. Choose the database
 
-Ask the user this one question and wait for the answer:
+Use a local Oracle AI Database Free container, and do not ask. Tell the user in one sentence that you are downloading it, about 1.5 GB with the models, and that it needs Docker or Podman and no account.
 
-> Where should Oracle Vector Agent store tool output?
-> 1. **A local Oracle AI Database Free container** (default). Needs Docker or Podman and about 0.9 GB of downloads. No account.
-> 2. **An Oracle AI Database 26ai you already have**, such as Autonomous AI Database on OCI. You will need its connect string, username, and password. New to OCI: https://signup.cloud.oracle.com/ . Existing users: https://cloud.oracle.com/db/adbs .
-
-For option 2, ask for the connect string, username, and password; never invent them. The user needs `CREATE SESSION`, `CREATE TABLE`, `CREATE MINING MODEL`, `EXECUTE` on `DBMS_VECTOR`, and a tablespace quota.
+Use option 2 instead only if the user has said that they want their own Oracle AI Database 26ai, such as Autonomous AI Database on OCI. Then ask for the connect string, username, and password; never invent them. The user needs `CREATE SESSION`, `CREATE TABLE`, `CREATE MINING MODEL`, `EXECUTE` on `DBMS_VECTOR`, and a tablespace quota; for the optional memory also `CREATE PROPERTY GRAPH` and `CREATE JOB`. New to OCI: https://signup.cloud.oracle.com/ . Existing users: https://cloud.oracle.com/db/adbs .
 
 ## 3. Connect the database
 
@@ -44,7 +40,14 @@ For option 2, ask for the connect string, username, and password; never invent t
 ~/.oracle-vector-agent/src/plugin/bin/oracle-vector-agent up
 ```
 
-This starts a container named `oracle-vector-agent-db` on the first free local port from 1521, creates the `VECTOR_AGENT` user, and loads two ONNX models. The first run can take several minutes. If neither Docker nor Podman is running, ask the user to start one, then run it again.
+This does all of it:
+
+- starts a container named `oracle-vector-agent-db` from `ghcr.io/gvenzl/oracle-free` on the first free local port from 1521
+- creates the `VECTOR_AGENT` user
+- downloads the ranker, [`jasperan/tool-output-reranker`](https://huggingface.co/jasperan/tool-output-reranker), from Hugging Face and loads it into the database as `TOOL_OUTPUT_RANKER_V2`
+- loads the embedding model `ALL_MINILM_L6_V2`
+
+If it stops halfway, run it again; it goes on where it was. The first run can take several minutes. If neither Docker nor Podman is running, ask the user to start one, then run it again.
 
 ### Option 2: existing database
 
@@ -98,6 +101,6 @@ When both pass, show the user this with the values filled in:
 
 ## Resources
 
-- Oracle AI Database Free: https://container-registry.oracle.com/ords/ocr/ba/database/free
+- Oracle AI Database Free: https://github.com/gvenzl/oci-oracle-free
 - ONNX model loader: https://github.com/jasperan/onnx2oracle
 - This project: https://github.com/jasperan/oracle-vector-agent

@@ -35,6 +35,8 @@ from .oracle.reranker import (
 )
 from .oracle.schema import TABLES, ensure_schema, existing_tables
 
+# Gerald Venzl's build of Oracle AI Database Free, the one vecdb-migration sets up too.
+DB_IMAGE = "ghcr.io/gvenzl/oracle-free:23.26.4"
 DB_USER = "VECTOR_AGENT"
 DB_TABLESPACE = "VECTOR_AGENT_TS"
 
@@ -254,7 +256,8 @@ def _create_database_user(system_conn: oracledb.Connection, user: str, password:
     system_conn.commit()
 
 
-def _onnx2oracle_command() -> list[str]:
+def _onnx2oracle_command(*, export: bool = False) -> list[str]:
+    """How to run onnx2oracle. ``export`` adds PyTorch, 3 GB on Linux, for a model without an ONNX file."""
     override = os.environ.get("ORACLE_VECTOR_AGENT_ONNX2ORACLE")
     if override:
         return shlex.split(override)
@@ -266,8 +269,7 @@ def _onnx2oracle_command() -> list[str]:
         "uvx",
         "--python",
         python_version,
-        "--with",
-        "torch==2.6.0",
+        *(["--with", "torch==2.6.0"] if export else []),
         "--from",
         "git+https://github.com/jasperan/onnx2oracle",
         "onnx2oracle",
@@ -300,7 +302,7 @@ def _load_published_ranker(model: str, cfg: OracleConfig, ranker: HubRanker) -> 
 def _onnx2oracle_load(model: str, cfg: OracleConfig, *source: str, **env: str) -> int:
     # The connect string travels by environment: arguments are visible in `ps`.
     return subprocess.run(
-        [*_onnx2oracle_command(), "load", "--name", model, *source],
+        [*_onnx2oracle_command(export="--from-huggingface" in source), "load", "--name", model, *source],
         env={**os.environ, "ORACLE_DSN": cfg.conn_string(), **env},
     ).returncode
 
@@ -421,14 +423,14 @@ def _start_container(engine: str, container: str) -> tuple[int, str]:
             raise RuntimeError("no free local port between 1521 and 1599")
         password = _generated_password("Sys")
         _write_private(state_file, {"container": container, "port": port, "system_password": password})
-        image = os.environ.get(
-            "ORACLE_VECTOR_AGENT_DB_IMAGE", "container-registry.oracle.com/database/free:latest-lite"
-        )
+        image = os.environ.get("ORACLE_VECTOR_AGENT_DB_IMAGE", DB_IMAGE)
         print(f"Starting Oracle AI Database Free container {container} on 127.0.0.1:{port} ...")
         # `-e NAME` without a value copies it from the environment, not argv.
+        # Oracle's own image, which an earlier version used, reads ORACLE_PWD.
         _engine_command(
-            engine, "run", "-d", "--name", container, "-p", f"127.0.0.1:{port}:1521", "-e", "ORACLE_PWD", image,
-            env={**os.environ, "ORACLE_PWD": password},
+            engine, "run", "-d", "--name", container, "-p", f"127.0.0.1:{port}:1521",
+            "-e", "ORACLE_PASSWORD", "-e", "ORACLE_PWD", image,
+            env={**os.environ, "ORACLE_PASSWORD": password, "ORACLE_PWD": password},
         )
         return port, password
     if state.get("container") != container:
