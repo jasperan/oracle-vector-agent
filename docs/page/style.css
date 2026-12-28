@@ -102,6 +102,7 @@ section.split>.say{display:grid;gap:16px}
 .proof{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:48px;align-items:start}
 .proof .kept{margin-top:0}.kept td{white-space:nowrap}.kept span{color:var(--third)}
 .everyday{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 64px;padding-block:24px;margin-bottom:24px;border-block:1px solid var(--line);align-items:center}
+.everyday+.everyday{margin-top:-24px;border-top:0}
 .everyday p:first-child{font-size:18px;color:var(--ink)}.everyday b{font-size:34px;font-weight:600;letter-spacing:-.025em;color:var(--gold);margin-right:8px}
 .everyday p:last-child{font-size:15px}
 .partly th{padding-top:24px;color:var(--third);font-weight:400;font-size:14px}

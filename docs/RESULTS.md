@@ -2,7 +2,41 @@
 
 The numbers behind the [README](../README.md#what-it-saves). Whether the answer survives is measured in [FILTERS.md](FILTERS.md#does-the-answer-survive).
 
-## What it saves, and what it costs
+## Terminal-Bench 2.0
+
+[Terminal-Bench 2.0](https://www.tbench.ai/) has 89 tasks in a terminal: compile old code, repair a database, train a small model. I ran each one three times with the plugin and three times without, 534 runs, with [omp](https://omp.sh) and Claude Haiku 5.5.
+
+**The model read less new text, and I could not show that the bill or the success rate changed.**
+
+| Average per task | Without | With | Change (95% interval) |
+| --- | ---: | ---: | ---: |
+| Solved | 66.7% (178 of 267) | 63.7% (170 of 267) | −3.0 points (−7.5 to +1.5), unclear |
+| New input tokens | 29,130 | **25,820** | **−11.4%** (−17.5 to −4.3) |
+| All input tokens, cached ones too | 416,200 | 401,900 | −3.5% (−10.0 to +4.2), unclear |
+| Output tokens | 18,550 | 17,860 | −3.8% (−12.2 to +6.1), unclear |
+| Cost, USD | 0.0190 | 0.0181 | −4.6% (−10.0 to +1.7), unclear |
+| Requests to the model | 13.13 | 13.25 | +0.9% (−4.4 to +6.8), unclear |
+| Time, seconds | 257 | 276 | +7.3% (−5.5 to +22.3), unclear |
+
+**Why so little.** There was not much to shorten. In 150 of the 267 runs with the plugin, no result was long enough. In the other 117 it shortened 227 results from 721,000 tokens to 172,000 (−76%). But most of what these tasks cost is the model's own writing and the conversation that is sent again with every step, and omp already shortens some output itself.
+
+**Did shortening cost it solved tasks?** I see no sign of that, but I cannot rule out a small loss. Where the plugin shortened nothing, both agents are the same, and those runs also solved fewer: 64.7%, against 67.1% for the same tasks without it. Where it did shorten, it was 62.4% against 66.1%.
+
+<details>
+<summary>How I ran it</summary>
+
+- 28 December 2026, version 0.5.0, [Harbor](https://github.com/harbor-framework/harbor) 0.31.0, omp 19.8.15, thinking level medium, ten runs at a time on a shared machine, both kinds mixed.
+- The number of passes was fixed before the first result. Time limits are the benchmark's own, and no run was repeated or left out. 23 runs hit their time limit, 11 without the plugin and 12 with it.
+- For 8 runs, 4 of each kind, the benchmark's own check ran out of time. They count as not solved. Six of them are all the runs of one task, `mailman`.
+- Every task counts the same. The intervals come from drawing whole tasks again, 10,000 times.
+- All containers shared one database. The plugin knows a project by its path, and every task lives in `/app`, so the [launcher](../benchmark/terminal_bench/isolated.py) made each container a project of its own. No run could see the results or fixes of another.
+- Cost is what omp computes from the token counts and its price list.
+
+[Every run](../benchmark/terminal_bench/rows.jsonl) and [the scripts](../benchmark/terminal_bench). `python benchmark/terminal_bench/report.py show benchmark/terminal_bench/rows.jsonl` prints the table.
+
+</details>
+
+## Nine bugs in an invoicing project
 
 It pays off when the agent would read long output whole. When it filters the output itself, I could not show a saving, and the plugin adds steps and time.
 

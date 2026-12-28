@@ -224,9 +224,10 @@ Shorter output is not the same as a smaller bill, so I measured the bill. An age
 
 - **It pays off when your agent reads long output whole.** Many agents already cut test reports with `tail`, and then little is left to save.
 - **It can take longer.** The agent sometimes opens lines again, which is one more step.
+- **On Terminal-Bench 2.0 I could not show a saving.** In 534 runs of its 89 tasks, with omp and Claude Haiku 5.5, the model read 11% less new text. Cost (−4.6%) and solved tasks (63.7% against 66.7% without the plugin) differ by no more than chance can explain. Most of those tasks print little. [The full table](docs/RESULTS.md#terminal-bench-20)
 - **In my own everyday work it saves about 4.6% of the bill.** That is an [estimate from the logs of 19 sessions](docs/TOKENS.md#what-it-does-to-the-savings).
 
-This was version 0.4, before the filters for builds, MCP servers and pictures. [All numbers, and how I measured them](docs/RESULTS.md).
+The table is from version 0.4, before the filters for builds, MCP servers and pictures; Terminal-Bench ran with 0.5. [All numbers, and how I measured them](docs/RESULTS.md).
 
 ## Works with
 
