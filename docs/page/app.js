@@ -1,5 +1,5 @@
 "use strict";
-const { text: TEXT, samples: SAMPLES } = window.OVA;
+const { text: TEXT, samples: SAMPLES, pairs: PAIRS, workbook: BOOK, shots: SHOTS } = window.OVA;
 const ROW = 20;
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const make = (tag, className, words) => {
@@ -15,7 +15,7 @@ class Fold {
   constructor(root) {
     this.root = root;
     this.names = root.dataset.samples.split(" ");
-    this.source = this.names[0] === "report" ? "report" : "log";
+    this.source = this.names[0] in TEXT ? this.names[0] : "log";
     this.lines = TEXT[this.source];
     this.open = new Set();
     this.cuts = [];
@@ -63,6 +63,7 @@ class Fold {
 
   kind(n, line, score) {
     if (this.source === "report") return /FAILED|^E +AssertionError| failed, /.test(line) ? "rule" : "near";
+    if (this.source === "build") return /Error: |ERROR: |>>>/.test(line) ? "rule" : "near";
     if (/ ERROR /.test(line)) return "rule";
     return score >= 0.5 ? "answer" : "near";
   }
@@ -188,7 +189,7 @@ class Fold {
     const ink = this.map.getContext("2d");
     ink.scale(scale, scale);
     const pitch = height / this.lines.length;
-    const widest = this.source === "report" ? 90 : 62;
+    const widest = { report: 90, build: 120, log: 62 }[this.source];
     const back = new Set([...this.open].flatMap((c) => Array.from({ length: c.to - c.from + 1 }, (_, i) => c.from + i)));
     const colors = { answer: "#ebca97", rule: "#f0745f", near: "#b9c3c4" };
     this.lines.forEach((line, i) => {
@@ -198,6 +199,90 @@ class Fold {
     });
   }
 }
+
+// The examples: a build log to open, and originals beside what the model reads.
+const figure = (title, count, body) => {
+  const el = make("figure", "pair");
+  const caption = make("figcaption");
+  caption.append(make("b", "", title), count);
+  el.append(caption, body);
+  return el;
+};
+const say = (n, words) => {
+  const el = make("span");
+  el.append(n ? make("em", "", number(n)) : "", words);
+  return el;
+};
+const listing = (rows, hot = []) => {
+  const pre = make("pre");
+  rows.forEach((line, i) => pre.append(make(hot.includes(i) ? "em" : line === "⋮" || /^(… \[|\[|Same in|Fields left)/.test(line) ? "q" : "span", "", line), "\n"));
+  return pre;
+};
+const beside = ({ title, was, chars, out_chars, rows, hot }) => {
+  const before = make("pre", "was", was.join("\n"));
+  return [figure(title, say(0, `${number(chars)} characters`), before), figure("What the model reads", say(out_chars, " characters, shown here in part"), listing(rows, hot))];
+};
+const sheet = () => {
+  const table = make("table", "sheet");
+  const letters = make("tr");
+  letters.append(make("td"), ...BOOK.cells[0].map((_, i) => make("td", "", "ABCDE"[i])));
+  table.append(letters, ...BOOK.cells.map((cells, r) => {
+    const row = make("tr");
+    row.append(make("td", "", r + 1), ...cells.map((cell) => make(r ? "td" : "th", "", cell)));
+    return row;
+  }));
+  return [figure(`The file, ${BOOK.path}`, say(0, "most agents cannot open it"), table), figure("What the model reads", say(BOOK.out_chars, " characters, both sheets"), listing(BOOK.rows))];
+};
+const pictures = () => {
+  const [w, h] = SHOTS.size;
+  const part = (name, kind, words, alt) => {
+    const box = make("div", `shot ${name} ${kind}`);
+    const img = make("img");
+    Object.assign(img, { src: `page/shots/${name}-${kind}.webp`, width: 552, height: 179, alt });
+    box.append(make("span", "", words), img);
+    return box;
+  };
+  const both = (name, small, alt) => {
+    const body = make("div", "shots");
+    body.append(part(name, "taken", "as taken, 2,560 × 1,440, enlarged here", "Two rows of a table: 86.13 paid, 691.01 failed"), part(name, "small", small, alt));
+    return body;
+  };
+  return [
+    figure("Letters stay sharp: sent smaller", say(SHOTS.out_tokens, ` tokens instead of ${number(SHOTS.tokens)}`), both("retina", `sent at ${number(w)} × ${h}`, "The same rows, still sharp")),
+    figure("Letters would blur: left as it is", say(0, `${number(SHOTS.tokens)} tokens, nothing saved`), both("dense", `at ${number(w)} × ${h}, not sent`, "The same rows, too blurred to read safely")),
+  ];
+};
+const KINDS = {
+  "Failed build": [SAMPLES.build.question, "The installs worked, so their lines are only counted. The step that failed stays whole. Click a gap to open it.", () => {
+    const el = make("figure", "fold");
+    el.dataset.samples = "build";
+    return [el];
+  }],
+  "GitHub issues": [PAIRS.issues.question, "Thirty open items as JSON, with every field name said thirty times. The model gets the names once and a row for each. You asked about pull requests, so that column is there; it is empty for an issue.", () => beside(PAIRS.issues)],
+  "Web page": [PAIRS.page.question, "A page on PyPI, as the Playwright server describes it. The empty boxes go. Every link and button stays, with the reference that a click needs.", () => beside(PAIRS.page)],
+  "Excel file": ["What is still open in plan.xlsx?", "It arrives as text, with its dates and percentages. Word, PowerPoint and PDF files are opened too. For Claude Code and pi.", sheet],
+  Screenshot: ["Did order 4107 go through?", "Recent Claude models charge for a picture by its size, so a smaller one is cheaper. When its letters would blur, the original goes through. For Claude Code and pi.", pictures],
+};
+const kinds = document.querySelector(".kinds");
+const tabs = Object.entries(KINDS).map(([name, [question, note, panels]], i) => {
+  const button = make("button", "", name);
+  button.type = "button";
+  button.setAttribute("aria-pressed", !i);
+  const panel = make("div", "kind");
+  panel.hidden = i > 0;
+  const words = make("div", "asked");
+  words.append(make("p", "ask", question), make("p", "", note));
+  const row = make("div", "pairs");
+  row.append(...panels());
+  panel.append(words, row);
+  button.addEventListener("click", () => tabs.forEach(([b, p]) => {
+    b.setAttribute("aria-pressed", b === button);
+    p.hidden = p !== panel;
+  }));
+  return [button, panel];
+});
+kinds.querySelector(".pick").append(...tabs.map(([button]) => button));
+kinds.append(...tabs.map(([, panel]) => panel));
 
 for (const root of document.querySelectorAll(".fold")) {
   const fold = new Fold(root);
@@ -209,6 +294,7 @@ for (const root of document.querySelectorAll(".fold")) {
     setTimeout(begin, 900);
   } else {
     fold.show(fold.names[0]);
+    if (fold.source === "build") fold.view.scrollTop = fold.view.scrollHeight; // the step that broke is at the end
     requestAnimationFrame(() => root.classList.add("live"));
   }
   if (fold.names.length > 1) {
@@ -243,7 +329,7 @@ const picks = Object.entries(AGENTS).map(([name, start]) => {
   });
   return button;
 });
-document.querySelector(".pick").append(...picks);
+document.querySelector(".setup .pick").append(...picks);
 document.querySelector("#copy").addEventListener("click", async (event) => {
   const button = event.currentTarget;
   try {

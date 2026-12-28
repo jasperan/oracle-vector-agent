@@ -88,7 +88,7 @@ Every adapter fails open. If the database is down, the worker crashes, or a requ
 | `ORACLE_VECTOR_AGENT_RERANKER_MODEL` | another cross-encoder loaded in the schema |
 | `ORACLE_VECTOR_AGENT_MAX_RERANK_ITEMS` | lines ranked per result (default 40; Cline 24) |
 | `ORACLE_VECTOR_AGENT_ALPHA`, `_TEMPERATURE` | ranker weight and calibration |
-| `ORACLE_VECTOR_AGENT_FULL_STACK=1` | also use `OracleVS` recall and Oracle Agent Memory |
+| `ORACLE_VECTOR_AGENT_FULL_STACK=1` | remember your requests in Oracle Agent Memory, for [`ova recall`](../README.md#remember-what-you-asked-last-week); the first result takes longer |
 | `ORACLE_VECTOR_AGENT_HOME`, `_CONFIG` | other locations for the home directory and config file |
 | `ORACLE_VECTOR_AGENT_INPUT_PRICE` | USD per million input tokens for `stats`, where the agent does not report its model's price (default 1.00) |
 | `ORACLE_VECTOR_AGENT_LEARN=0` | do not record which omitted lines the agent opens again |

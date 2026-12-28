@@ -6,11 +6,15 @@ Writes ``example.json``, which ``draw.py`` turns into the pictures. Nothing is s
 """
 from __future__ import annotations
 
+import base64
+import gzip
 import json
 import random
 from pathlib import Path
 from typing import Any
 
+from oracle_vector_agent.documents import open_document
+from oracle_vector_agent.images import MAX_LOSS, fit
 from oracle_vector_agent.oracle import OracleConfig, OracleOnnxReranker
 from oracle_vector_agent.scorer import BlendedScorer
 from oracle_vector_agent.shaping import shape as engine
@@ -93,6 +97,25 @@ def shape(conn: Any, tool: str, text: str, question: str, **target: str) -> dict
     }
 
 
+def capture(name: str) -> str:
+    """The real output of a public command or MCP server, from the benchmark."""
+    return gzip.decompress((ROOT / f"benchmark/filters/captures/{name}.txt.gz").read_bytes()).decode("utf-8")
+
+
+def workbook() -> dict[str, Any]:
+    """An invented Excel file, opened for an agent that asked to read it."""
+    path = HERE / "inputs/plan.xlsx"
+    opened = open_document(ShapeInput(tool="read", text="", path=path.name, cwd=str(path.parent)))
+    assert opened
+    return {"path": path.name, "bytes": path.stat().st_size, "out_chars": len(opened.text), "out": opened.text}
+
+
+def screenshot(name: str) -> dict[str, Any]:
+    """The size a screenshot is sent at; ``None`` when it stays as it is, because letters would blur."""
+    small = fit(base64.b64encode((HERE / f"inputs/{name}.png").read_bytes()).decode("ascii"), "claude-opus-4-7")
+    return {"most_loss": MAX_LOSS, "sent": small and {"size": [small.width, small.height], "from": [small.original_width, small.original_height], "tokens": small.in_tokens, "out_tokens": small.out_tokens}}
+
+
 def main() -> None:
     conn = OracleConfig.from_env().connect()
     text = lambda path: (ROOT / path).read_text(encoding="utf-8")  # noqa: E731
@@ -108,11 +131,19 @@ def main() -> None:
         "https": shape(conn, "bash", log(), "Is our HTTPS still valid?", **cat),  # a miss: no word in common with the answer
         "json": shape(conn, "bash", orders(), "Which order failed?", command="curl -s localhost:8000/orders"),
         "source": shape(conn, "read", text(source), "How big is the budget for a test report?", path=source),
+        "build": shape(conn, "bash", capture("docker_build_fail"), "Which Dockerfile step broke the image build, and why?", command="docker build -t app ."),
+        "issues": shape(conn, "mcp", capture("mcp_github_0"), "Which of the open items are pull requests rather than issues?", command="mcp__github__list_issues"),
+        "page": shape(conn, "mcp", capture("page_pypi"), "Open the release history", command="mcp__playwright__browser_snapshot"),
     }
-    (HERE / "example.json").write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    # The scores of thousands of lines, most of which no picture shows.
+    for name in ("build", "issues", "page"):
+        result[name].pop("scores", None)
     for name, r in result.items():
         if name != "log":
             print(f"{name:9} {r['lines']:4} lines {r['chars']:6} -> {r['out_chars']:5} chars")
+    files = {"workbook": workbook(), "retina": screenshot("retina"), "dense": screenshot("dense")}
+    assert files["retina"]["sent"] and not files["dense"]["sent"]
+    (HERE / "example.json").write_text(json.dumps(result | files, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

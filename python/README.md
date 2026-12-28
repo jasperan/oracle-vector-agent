@@ -46,7 +46,7 @@ from oracle_vector_agent import ShapedTool
 def run(command: str) -> str: ...
 ```
 
-`enable_vector=False` and `enable_memory=False` skip `OracleVS` and Oracle Agent Memory, which start more slowly. The coding agent adapters use neither.
+`enable_vector=False` and `enable_memory=False` skip `OracleVS` and Oracle Agent Memory, which start more slowly. The coding agent plugins use them only with `ORACLE_VECTOR_AGENT_FULL_STACK=1`.
 
 ### LangGraph
 

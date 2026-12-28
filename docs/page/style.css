@@ -48,7 +48,7 @@ section.split{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap
 section.split>.say{display:grid;gap:16px}
 .say p{max-width:26em}
 .head{display:grid;gap:16px;max-width:44em}
-#kinds,#numbers,#why,#memory,#install{padding-block:64px}
+#examples,#more,#numbers,#why,#memory,#install{padding-block:64px}
 #memory .term{margin-top:32px}
 
 /* The fold */
@@ -106,7 +106,34 @@ section.split>.say{display:grid;gap:16px}
 .everyday p:last-child{font-size:15px}
 .partly th{padding-top:24px;color:var(--third);font-weight:400;font-size:14px}
 
-.pairs{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:40px}
+.kinds{margin-top:32px}
+.kinds .pick{padding:0;border:0;gap:8px}
+.kinds .pick button{border:1px solid var(--line);border-radius:8px;padding:12px 16px}
+.kinds .pick button:hover{border-color:var(--third)}
+.kinds .pick button[aria-pressed=true]{background:var(--panel);border-color:var(--gold)}
+.kind{min-height:640px}
+.asked{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:8px 64px;align-items:baseline;margin:28px 0 20px}
+.asked p{font-size:16px}.ask{font-family:var(--mono);color:var(--ink)}.asked .ask{font-size:15px}.ask::before{content:"> ";color:var(--blue)}
+.pairs{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:24px}
+.pairs>.fold{grid-column:1/-1}
+.pairs.even{grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin-top:32px}
+.sheet{font-size:13px;color:var(--ink)}
+.sheet td,.sheet th{padding:10px;border-top:1px solid var(--line);border-left:1px solid var(--line);white-space:nowrap;color:inherit;font-variant-numeric:tabular-nums}
+.sheet tr:first-child td{border-top:0;text-align:center}.sheet th{font-weight:600}
+.sheet tr:first-child td,.sheet td:first-child{color:var(--third)}.sheet td:first-child{border-left:0;text-align:center}
+.sheet :is(td,th):nth-child(n+5){text-align:right}
+.shots{display:grid;gap:16px;padding:16px 20px 20px}
+.shot{display:grid;gap:8px;font-size:14px;color:var(--third)}
+.shot img{width:100%;height:auto;border-radius:6px;display:block}
+.shot.retina.small{color:var(--gold)}.shot.dense.small{color:var(--red)}.shot.dense.small img{outline:2px solid var(--red)}
+.pairs:has(.shots),.pairs:has(.sheet){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+
+.share{display:grid;gap:20px}
+.share div{display:grid;grid-template-columns:1fr 3em;gap:8px 16px;align-items:center}
+.share dt{grid-column:1;display:flex;justify-content:space-between;gap:16px;font-size:15px}.share dt span{color:var(--third);font-size:14px;white-space:nowrap}
+.share div::after{content:"";grid-column:1;height:20px;border-radius:3px;background:linear-gradient(90deg,var(--bar,#3a5963) calc(var(--v)*1%),var(--panel) 0)}
+.share dd{grid-column:2;grid-row:2;color:var(--ink);font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
+.share .main{--bar:var(--gold)}.share .main dt{color:var(--ink);font-weight:600}.share .main dt span{font-weight:400}.share .main dd{color:var(--gold)}
 .pair{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0;display:flex;flex-direction:column}
 .pair figcaption{display:flex;justify-content:space-between;gap:4px 20px;flex-wrap:wrap;padding:14px 20px;border-bottom:1px solid var(--line);font-size:14px;color:var(--third)}
 .pair figcaption b{color:var(--ink);font-weight:500}.pair figcaption em{color:var(--gold);font-weight:600}
@@ -160,10 +187,11 @@ dialog button{font:500 15px var(--sans);color:var(--ink);background:none;border:
 @media (max-width:960px){
   .hero,section.split{grid-template-columns:minmax(0,1fr);gap:36px}
   .hero{min-height:0;padding-block:24px 56px}
-  section.split,.demo,#kinds,#numbers,#why,#memory,#install{padding-block:48px}
+  section.split,.demo,#examples,#more,#numbers,#why,#memory,#install{padding-block:48px}
   .demo{grid-template:"say" "log" "notes"/minmax(0,1fr)}
   .three,.proof{grid-template-columns:minmax(0,1fr)!important;gap:28px!important}
-  .pairs{grid-template-columns:minmax(0,1fr)}
+  .pairs,.pairs.even,.pairs:has(.shots),.pairs:has(.sheet),.asked{grid-template-columns:minmax(0,1fr)}
+  .kind{min-height:0}
   .tasks{grid-template-columns:1fr;gap:40px}
   .say p{max-width:36em}
 }
@@ -181,7 +209,8 @@ dialog button{font:500 15px var(--sans);color:var(--ink);background:none;border:
   .agents,.agents tbody,.agents tr,.agents td,.agents th{display:block}.agents thead{display:none}
   .agents tr{border-top:1px solid var(--line);padding:12px 0}.agents td,.agents th{border:0;padding:0}.agents td:last-child{color:var(--third)}
   .kept tbody th{white-space:normal}.term{padding:18px;font-size:12px}
-  .pick{flex-wrap:nowrap;overflow-x:auto}.pick button{white-space:nowrap}
+  .setup .pick{flex-wrap:nowrap;overflow-x:auto}.pick button{white-space:nowrap}
+  .pair:has(.sheet){overflow-x:auto}
   .facts{grid-template-columns:1fr;gap:24px}
   .command{flex-direction:column;align-items:stretch}
   footer{flex-direction:column;gap:16px}

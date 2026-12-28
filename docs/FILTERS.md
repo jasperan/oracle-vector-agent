@@ -22,13 +22,13 @@ The kind is found by looking at the output, not at the command. In my own sessio
 A line that starts like a routine one but reports a problem stays: `checking for OpenSSL... no`, a skipped test task, a deprecated package with a vulnerability, a progress bar with `loss=nan`. So does the last line about a package that you name, unless more than twelve lines mention it.
 
 ```text
-… [lines 63-112 omitted: 40 downloads, 10 unpacked packages]
+… [lines 63-112 omitted: 40 downloads, 9 container notes, 1 unpacked package]
 #7 6.432 Fetched 64.3 MB in 0s (175 MB/s)
-… [lines 114-358 omitted: 243 unpacked packages, 1 layer step]
+… [lines 114-358 omitted: 225 unpacked packages, 18 container notes, 1 layer step]
 #8 [4/7] COPY requirements.txt .
 ```
 
-This is from a `docker build` that fails in step 6: 25,238 characters before and 2,590 after, with the traceback whole.
+This is from a `docker build` that fails in step 6: 25,238 characters before and 2,586 after, with the traceback whole.
 
 ## JSON and MCP servers
 
@@ -42,7 +42,7 @@ This is from a `docker build` that fails in step 6: 25,238 characters before and
 
 IDs, paths, file names and hashes in a table are whole up to 200 characters, or their column is left out.
 
-Thirty GitHub issues from `list_issues`, 161,369 characters, become 8,948: each issue with its number, title, author, labels, dates, and the start of its text.
+Thirty GitHub issues from `list_issues`, 161,369 characters, become 8,944: each issue with its number, title, author, labels, dates, and the start of its text.
 
 ## Files
 

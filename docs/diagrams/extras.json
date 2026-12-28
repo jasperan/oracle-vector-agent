@@ -1,0 +1,192 @@
+{
+ "question": "Is our HTTPS still valid?",
+ "lines": 240,
+ "words": {
+  "seconds": 1.2,
+  "best": [
+   [
+    96,
+    0.5,
+    "02:49:11 WARN cache is 91% full, evicting old entries"
+   ],
+   [
+    139,
+    0.48,
+    "03:07:27 ERROR token refresh failed for ada: 401 unauthorized"
+   ],
+   [
+    31,
+    0.48,
+    "02:15:53 INFO nightly backup started"
+   ]
+  ]
+ },
+ "meaning": {
+  "seconds": 9.2,
+  "best": [
+   [
+    214,
+    0.46,
+    "03:43:28 INFO certificate renewed for shop.example.com"
+   ],
+   [
+    48,
+    0.39,
+    "02:24:08 INFO GET /checkout/507 200 28 ms"
+   ],
+   [
+    115,
+    0.39,
+    "02:57:16 INFO GET /checkout/324 200 50 ms"
+   ]
+  ]
+ },
+ "conversation": {
+  "kept": 17,
+  "compacted": 3,
+  "dropped": 0,
+  "tokens_before": 34758,
+  "tokens_after": 6828,
+  "target_tokens": 8000,
+  "used_ranker": true,
+  "ranker_ms": 407,
+  "fallback_cause": null,
+  "steps": [
+   [
+    "system",
+    "You are a coding agent.",
+    6,
+    "keep"
+   ],
+   [
+    "user",
+    "Find and fix the failing tests",
+    8,
+    "keep"
+   ],
+   [
+    "assistant",
+    "bash pytest -v",
+    10883,
+    "compact"
+   ],
+   [
+    "assistant",
+    "read invoice_app/__init__.py",
+    27,
+    "keep"
+   ],
+   [
+    "assistant",
+    "read invoice_app/dates.py",
+    116,
+    "keep"
+   ],
+   [
+    "assistant",
+    "read invoice_app/ledger.py",
+    195,
+    "keep"
+   ],
+   [
+    "assistant",
+    "read invoice_app/models.py",
+    170,
+    "keep"
+   ],
+   [
+    "assistant",
+    "read invoice_app/pricing.py",
+    297,
+    "keep"
+   ],
+   [
+    "assistant",
+    "read invoice_app/reporting.py",
+    115,
+    "keep"
+   ],
+   [
+    "assistant",
+    "read invoice_app/validation.py",
+    165,
+    "keep"
+   ],
+   [
+    "assistant",
+    "edit invoice_app/dates.py",
+    20,
+    "keep"
+   ],
+   [
+    "assistant",
+    "bash pytest -v",
+    10883,
+    "compact"
+   ],
+   [
+    "user",
+    "Why does the image not build?",
+    8,
+    "keep"
+   ],
+   [
+    "assistant",
+    "bash docker build -t app .",
+    6320,
+    "compact"
+   ],
+   [
+    "assistant",
+    "read Dockerfile",
+    48,
+    "keep"
+   ],
+   [
+    "assistant",
+    "bash git log -30",
+    1676,
+    "keep"
+   ],
+   [
+    "assistant",
+    "bash npm install",
+    1364,
+    "keep"
+   ],
+   [
+    "user",
+    "Did the nightly backup finish?",
+    8,
+    "keep"
+   ],
+   [
+    "assistant",
+    "bash cat app.log",
+    2437,
+    "keep"
+   ],
+   [
+    "user",
+    "Back to the image: change the step that broke",
+    12,
+    "keep"
+   ]
+  ],
+  "ledger": [
+   "[Earlier conversation, compacted]",
+   "[3 bash pytest -v ERROR] ============================= test session starts ===========… | tests/test_dates.py::test_december_rolls_into_the_next_year F… | ======================== 9 failed, 454 passed in 0.48s ======…",
+   "[12 bash pytest -v ERROR] ============================= test session starts ==========… | tests/test_dates.py::test_december_rolls_into_the_next_year … | ======================== 9 failed, 454 passed in 0.48s =====…",
+   "[14 bash docker build -t app . ERROR] #0 building with \"default\" instance using docker driver | #10 0.367 Traceback (most recent call last): | [exit code 1]"
+  ]
+ },
+ "recall": {
+  "question": "the image that does not build",
+  "found": [
+   "Why does the image not build?",
+   "Compacted the session: kept 17 steps, folded 3, dropped 0; tokens 34758 -> 6828.",
+   "Did the nightly backup finish?",
+   "Find and fix the failing tests"
+  ]
+ }
+}

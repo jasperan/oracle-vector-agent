@@ -1,8 +1,8 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["fonttools[woff]"]
+# dependencies = ["fonttools[woff]", "pillow"]
 # ///
-"""Draw the README's pictures from ``example.json``, each for light and dark pages.
+"""Draw the README's pictures from ``example.json`` and ``extras.json``, each for light and dark pages.
 
     uv run docs/diagrams/draw.py
 
@@ -13,8 +13,10 @@ GitHub cannot load anything.
 from __future__ import annotations
 
 import base64
+import gzip
 import io
 import json
+import math
 import re
 from html import escape
 from pathlib import Path
@@ -24,6 +26,7 @@ from fontTools.ttLib import TTFont
 
 HERE = Path(__file__).parent
 DATA = json.loads((HERE / "example.json").read_text(encoding="utf-8"))
+EXTRAS = json.loads((HERE / "extras.json").read_text(encoding="utf-8"))
 LOG: list[str] = DATA["log"]
 REPORT = (HERE / "pytest.txt").read_text(encoding="utf-8").rstrip("\n").split("\n")
 FONTS = HERE.parent / "page/fonts"
@@ -287,78 +290,421 @@ def three_questions_phone(p: Picture) -> None:
             p.text(472, y + 27 + i * 24, verdict(case, n, best), c[kind], 17, anchor="end")
 
 
-def stripes(p: Picture, x: float, top: float, wide: float, pitch: float) -> None:
-    """The whole report, one stripe per line, as wide as the line is long."""
-    for color, hot in (("stripe", False), ("rule", True)):
-        path = ""
-        for i, line in enumerate(REPORT):
-            failed = " FAILED  " in line
-            if line.strip() and hot == (failed or line.startswith("E       Assert")):
-                w = round(min(1, len(line) / 80) * wide, 1)
-                path += f"M{x} {top + i * pitch:.2f}h{w:g}v{1.7 if failed else pitch * 0.6:.2f}h-{w:g}z"
-        p.body.append(f'<path fill="{p.c[color]}" d="{path}"/>')
+def sheet_of_stripes(p: Picture, x: float, top: float, wide: float, high: float, source: list[str], hot, longest: int = 80, apart: float = 0.7) -> None:
+    """A whole result, one stripe per line, as wide as the line is long. Of a very long one, every few lines, ``apart`` units from each other."""
+    pitch = high / len(source)
+    step = math.ceil(apart / pitch)
+    paths: dict[str, str] = {}
+    for i, line in enumerate(source):
+        kind = hot(line)
+        if line.strip() and (kind or i % step == 0):
+            w = round(min(1, len(line) / longest) * wide, 1)
+            tall = 1.7 if kind else pitch * step * 0.6
+            paths[kind or "stripe"] = paths.get(kind or "stripe", "") + f"M{x} {top + i * pitch:.2f}h{w:g}v{tall:.2f}h-{w:g}z"
+    for kind in sorted(paths, key=lambda k: k != "stripe"):
+        p.body.append(f'<path fill="{p.c[kind]}" d="{paths[kind]}"/>')
+
+
+CLIP = 82  # characters that fit in a panel
+Row = tuple[str, str]  # text, colour
+
+
+def fold(theme: str, name: str, title: str, prints: str, case: dict, keeps: str, source: list[str], rows: list[Row], links: list[tuple[int, int, int, int, str]], hot, phone: list[tuple[int, str, str]], longest: int = 80) -> None:
+    """A long result closes around the lines that stay.
+
+    ``links`` are bands from lines of the original to rows on the right: (first line, last line, first row, last row, colour).
+    ``phone`` holds the few rows for a narrow page: (line of the original, text, colour).
+    """
+    c = THEMES[theme]
+    row, size, top, left, wide, px = 19.6, 12.6, 62, 24, 176, 322
+    high = len(rows) * row + 34
+    pitch = high / len(source)
+    p = Picture(1000, round(top + high + 14), c, title)
+    p.text(left, 26, prints, c["ink"], 17, weight=600)
+    p.text(left, 48, f"{case['chars']:,} characters", c["muted"], 15)
+    p.text(px, 26, "What the model reads", c["ink"], 17, weight=600)
+    p.text(px, 48, f"{case['out_chars']:,} characters, {keeps}", c["answer"], 15, weight=600)
+    p.rect(px, top, 1000 - 24 - px, high, c["panel"], r=10, extra=f'stroke="{c["edge"]}" stroke-width="1.5"')
+    line_y = lambda i: top + 30 + i * row  # noqa: E731
+    for a, b, i, j, color in links:
+        y0, y1, y2, y3 = top + (a - 1) * pitch, max(top + b * pitch, top + (a - 1) * pitch + 1.7), line_y(i) - 13.5, line_y(j) + 5.5
+        x0, x1 = left + wide + 4, px
+        mid = (x0 + x1) / 2
+        p.body.append(f'<path d="M{x0} {y0:.1f}C{mid} {y0:.1f} {mid} {y2:.1f} {x1} {y2:.1f}V{y3:.1f}C{mid} {y3:.1f} {mid} {y1:.1f} {x0} {y1:.1f}Z" fill="{c[color]}" opacity="0.34"/>')
+    sheet_of_stripes(p, left, top, wide, high, source, hot, longest)
+    for i, (words, color) in enumerate(rows):
+        p.text(px + 18, line_y(i), words if len(words) <= CLIP else words[: CLIP - 1] + "…", c[color], size, mono=True)
+
+    def narrow(p: Picture) -> None:
+        p.text(8, 24, f"{case['chars']:,} characters printed", c["muted"], 17)
+        p.text(8, 49, f"{case['out_chars']:,} reach the model", c["answer"], 20, weight=600)
+        top, high = 62, max(130, len(phone) * 21.6 - 2)
+        sheet_of_stripes(p, 8, top, 70, high, source, hot, longest)
+        gap = high / len(phone)
+        for i, (n, words, color) in enumerate(phone):
+            y, at = top + (i + 0.5) * gap + 5, top + (n - 0.5) * high / len(source)
+            p.body.append(f'<path d="M82 {at:.1f}C100 {at:.1f} 100 {y - 5:.1f} 118 {y - 5:.1f}" stroke="{c[color]}" stroke-width="1.2" fill="none" opacity=".6"/>')
+            p.text(123, y, words if len(words) <= 41 else words[:40] + "…", c[color], 14.5, mono=True)
+
+    p.phone(narrow)
+    p.save(f"{name}-{theme}.svg")
 
 
 def closing(theme: str) -> None:
     """The README's first picture: a long test report closes around its failures."""
-    c, case = THEMES[theme], DATA["report"]
+    case = DATA["report"]
     out = case["out"].split("\n")
     first = out[: next(i for i, line in enumerate(out) if not line)]  # the list of tests, up to the first blank line
     start = out.index("    def test_split_keeps_every_cent():")
     summary = next(line for line in out if " failed, " in line)
     rows = [*first, "    ⋮", *out[start : start + 4], "    ⋮", summary, out[-1]]
-    row, size, top, left, wide, px = 19.6, 12.6, 62, 24, 176, 322
-    high = len(rows) * row + 34
-    pitch = high / len(REPORT)
-    p = Picture(1000, round(top + high + 14), c, f"A test report of {len(REPORT)} lines closes around its nine failures. {case['chars']:,} characters go in, {case['out_chars']:,} reach the model.")
-    p.text(left, 26, "What pytest -v prints", c["ink"], 17, weight=600)
-    p.text(left, 48, f"{case['chars']:,} characters", c["muted"], 15)
-    p.text(px, 26, "What the model reads", c["ink"], 17, weight=600)
-    p.text(px, 48, f"{case['out_chars']:,} characters, with all nine failures and their assertions", c["answer"], 15, weight=600)
-    p.rect(px, top, 1000 - 24 - px, high, c["panel"], r=10, extra=f'stroke="{c["edge"]}" stroke-width="1.5"')
-    line_y = lambda i: top + 30 + i * row  # noqa: E731
-    # Where a stretch of the report went: a band from its place on the left to its lines on the right.
-    def band(a: int, b: int, i: int, j: int, color: str, strength: float) -> None:
-        y0, y1, y2, y3 = top + (a - 1) * pitch, top + b * pitch, line_y(i) - 13.5, line_y(j) + 5.5
-        x0, x1 = left + wide + 4, px
-        mid = (x0 + x1) / 2
-        p.body.append(f'<path d="M{x0} {y0:.1f}C{mid} {y0:.1f} {mid} {y2:.1f} {x1} {y2:.1f}V{y3:.1f}C{mid} {y3:.1f} {mid} {y1:.1f} {x0} {y1:.1f}Z" fill="{color}" opacity="{strength}"/>')
+    hot = lambda line: "rule" if " FAILED  " in line or line.startswith("E       Assert") else ""  # noqa: E731
+    color = lambda line: hot(line) or ("db" if line.startswith(("…", "Full")) or "⋮" in line else "ink" if line is summary else "muted")  # noqa: E731
     failed = [n for n, line in enumerate(REPORT, 1) if " FAILED  " in line]
     places = [i for i, line in enumerate(rows) if " FAILED  " in line]
     assert len(failed) == len(places) == 9
-    k = 0
+    links, k = [], 0
     while k < 9:
         j = k
         while j + 1 < 9 and failed[j + 1] == failed[j] + 1:
             j += 1
-        band(failed[k], failed[j], places[k], places[j], c["rule"], 0.34)
+        links.append((failed[k], failed[j], places[k], places[j], "rule"))
         k = j + 1
     detail = REPORT.index("    def test_split_keeps_every_cent():") + 1
-    band(detail, detail + 3, len(first) + 1, len(first) + 4, c["rule"], 0.34)
-    stripes(p, left, top, wide, pitch)
+    links.append((detail, detail + 3, len(first) + 1, len(first) + 4, "rule"))
+    fold(
+        theme, "closing", f"A test report of {len(REPORT)} lines closes around its nine failures. {case['chars']:,} characters go in, {case['out_chars']:,} reach the model.",
+        "What pytest -v prints", case, "with all nine failures and their assertions", REPORT, [(line, color(line)) for line in rows], links, hot,
+        [(n, REPORT[n - 1].split("::")[1].split()[0], "rule") for n in failed],
+    )
+
+
+def capture(name: str) -> list[str]:
+    """The original of an example that comes from the benchmark."""
+    return gzip.decompress((HERE.parents[1] / f"benchmark/filters/captures/{name}.txt.gz").read_bytes()).decode("utf-8").rstrip("\n").split("\n")
+
+
+def build(theme: str) -> None:
+    """A failed image build: the installs close, the step that broke stays whole."""
+    case, source = DATA["build"], capture("docker_build_fail")
+    out = case["out"].split("\n")
+    at = lambda start: next(i for i, line in enumerate(out) if line.startswith(start))  # noqa: E731
+    apt, unpack, pip, broke, quote = at("#7 [3/7]"), at("#7 6.432"), at("#9 [5/7]"), at("#10 [6/7]"), at("   5 |")
+    picked = [*out[apt : apt + 2], "    ⋮", *out[unpack - 1 : unpack + 2], "    ⋮", *out[pip : pip + 3], "    ⋮", *out[broke : broke + 5], "    ⋮", *out[quote : quote + 3], "    ⋮", out[-1]]
+    hot = lambda line: "rule" if "Error: " in line or "ERROR: " in line or ">>>" in line else ""  # noqa: E731
+    step = re.compile(r"#\d+ \[\d/\d\]")
+    color = lambda line: hot(line) or ("db" if line.startswith(("…", "Full")) or "⋮" in line else "ink" if step.match(line) else "muted")  # noqa: E731
+    row = {line: i for i, line in enumerate(picked)}
+    line = {text: n for n, text in reversed(list(enumerate(source, 1)))}
+    links = [(line[out[i]], line[out[i]], row[out[i]], row[out[i]], "stripe") for i in (apt, unpack, pip)]
+    links += [(line[out[broke]], line[out[broke]] + 4, row[out[broke]], row[out[broke]] + 4, "rule"), (line[out[quote]], line[out[quote]] + 2, row[out[quote]], row[out[quote]] + 2, "rule")]
+    fold(
+        theme, "build", f"A docker build log of {len(source)} lines closes around the step that failed. {case['chars']:,} characters go in, {case['out_chars']:,} reach the model.",
+        "What docker build prints", case, "with the step that broke and why", source, [(text, color(text)) for text in picked], links, hot,
+        [(line[out[i]], re.sub(r"^#\d+ (?:[\d.]+ )?", "", out[i]), "muted" if i < broke else "ink" if i == broke else "rule") for i in (apt, pip, broke, broke + 3, broke + 4)],
+        longest=110,
+    )
+
+
+def issues(theme: str) -> None:
+    """Thirty open items on GitHub as JSON become a table with thirty rows."""
+    case, source = DATA["issues"], capture("mcp_github_0")
+    out = case["out"].split("\n")
+    names = out[0].split(") ", 1)[1].split("|")
+    pulls = next(i for i, name in enumerate(names) if name.startswith("pull_request"))  # there because the question asks for it
+    table = [line.split("|") for line in out if re.match(r"\d+\|", line)]
+    assert len(table) == 30
+    asked = [i for i, cells in enumerate(table) if cells[pulls]]
+    truth = [str(item["number"]) for item in json.loads("\n".join(source)) if item.get("pull_request")]
+    assert [table[i][2] for i in asked] == [table[i][pulls] for i in asked] == truth
+    shows = sorted({0, 1, 2, 3, 28, 29, *asked})
+    title = lambda words: words if len(words) <= 52 else words[:51] + "…"  # noqa: E731
+    rows: list[Row] = [("(30 rows) line|…|number|title|…|pull_request.html_url", "ink")]
+    links = []
+    for k, i in enumerate(shows):
+        if k and shows[k - 1] != i - 1:
+            rows.append(("    ⋮", "db"))
+        cells = table[i]
+        end = int(table[i + 1][0]) - 1 if i + 1 < len(table) else len(source)
+        links.append((int(cells[0]), end, len(rows), len(rows), "answer" if i in asked else "stripe"))
+        rows.append((f"{cells[0]}|…|{cells[2]}|{title(cells[3])}|…|{cells[pulls]}", "answer" if i in asked else "muted"))
+    rows += [(line, "db") for line in out if line.startswith(("Same in every", "Fields left", "Full"))]
+    fold(
+        theme, "issues", f"Thirty open items on GitHub, {len(source):,} lines of JSON, become a table with thirty rows. {case['chars']:,} characters go in, {case['out_chars']:,} reach the model. The {len(asked)} pull requests are marked.",
+        "What GitHub sends", case, "with all 30, one row each", source, rows, links, lambda line: "",
+        [(int(table[i][0]), "|".join(table[i][2:4]), "answer" if i in asked else "muted") for i in sorted({0, 1, *asked, 29})],
+        longest=100,
+    )
+
+
+def workbook(theme: str) -> None:
+    """An Excel file on the left, as a person sees it; on the right the text the agent gets."""
+    c, case = THEMES[theme], DATA["workbook"]
+    out = case["out"].split("\n")
+    cells = [line.split("| ", 1)[1].split(" | ") for line in out if re.match(r"\d+\| ", line)][:6]
+    head, rest = out[0].rsplit(", ", 1)
+    rows = [head + ",", " " + rest, *out[1:]]
+    row, top, px, size = 21, 62, 486, 11.7
+    high = len(rows) * row + 22
+    p = Picture(1000, round(top + high + 14), c, "An Excel workbook with two sheets, and the text that the agent reads instead: every row of both sheets, with dates and percentages.")
+    p.text(24, 26, f"The file, {case['path']}", c["ink"], 17, weight=600)
+    p.text(24, 48, "most agents cannot open it", c["muted"], 15)
+    p.text(px, 26, "What the model reads", c["ink"], 17, weight=600)
+    p.text(px, 48, f"{case['out_chars']:,} characters, both sheets", c["answer"], 15, weight=600)
+    # The workbook, with its row numbers, column letters and tabs.
+    columns, x, tall = (("A", 180), ("B", 58), ("C", 82), ("D", 56), ("E", 46)), 24, 40
+    p.rect(x, top, 440, high, c["panel"], r=10, extra=f'stroke="{c["edge"]}" stroke-width="1.5"')
+    edge = x + 18
+    for letter, w in columns:
+        p.text(edge + w / 2, top + 21, letter, c["muted"], 12, anchor="middle")
+        edge += w
+    for r, values in enumerate(cells):
+        y = top + 32 + r * tall
+        p.rect(x, y, 440, 1, c["edge"])
+        p.text(x + 9, y + 25, str(r + 1), c["muted"], 12, anchor="middle")
+        edge = x + 18
+        for k, (value, (_, w)) in enumerate(zip(values, columns)):
+            p.rect(edge, y, 1, tall, c["edge"])
+            number = k in (3, 4)
+            p.text(edge + (w - 8 if number else 8), y + 25, value, c["ink"], 12.3, weight=600 if r == 0 else 400, anchor="end" if number else "start")
+            edge += w
+    bottom = top + 32 + len(cells) * tall
+    p.rect(x, bottom, 440, 1, c["edge"])
+    p.text(x + 18, bottom + 27, "Launch plan", c["ink"], 13, weight=600)
+    p.rect(x + 18, bottom + 35, 74, 2, c["answer"])
+    p.text(x + 116, bottom + 27, "Risks", c["muted"], 13)
+    p.rect(px, top, 490, high, c["panel"], r=10, extra=f'stroke="{c["edge"]}" stroke-width="1.5"')
     for i, line in enumerate(rows):
-        hot = " FAILED  " in line or line.startswith("E       Assert")
-        color = c["rule"] if hot else c["db"] if line.startswith(("…", "Full")) or "⋮" in line else c["ink"] if line is summary else c["muted"]
-        p.text(px + 18, line_y(i), line, color, size, mono=True)
-    p.phone(closing_phone)
-    p.save(f"closing-{theme}.svg")
+        p.text(px + 16, top + 26 + i * row, line, c["db" if i < 2 else "ink" if line.startswith("##") else "muted"], size, mono=True)
+
+    def narrow(p: Picture) -> None:
+        p.text(8, 24, f"{case['path']}, two sheets", c["muted"], 17)
+        p.text(8, 49, f"{case['out_chars']:,} characters reach the model", c["answer"], 20, weight=600)
+        shown = [line for line in out[1:] if line][:6]
+        for i, line in enumerate(shown):
+            p.text(8, 80 + i * 21, line if len(line) <= 56 else line[:55] + "…", c["ink" if line.startswith("##") else "muted"], 13.6, mono=True)
+
+    p.phone(narrow)
+    p.save(f"workbook-{theme}.svg")
 
 
-def closing_phone(p: Picture) -> None:
-    c, case = p.c, DATA["report"]
-    failed = [(n, line.split("::")[1].split()[0]) for n, line in enumerate(REPORT, 1) if " FAILED  " in line]
-    p.text(8, 24, f"{case['chars']:,} characters printed", c["muted"], 17)
-    p.text(8, 49, f"{case['out_chars']:,} reach the model", c["answer"], 20, weight=600)
-    top, high, wide = 62, 192, 70
-    pitch = high / len(REPORT)
-    stripes(p, 8, top, wide, pitch)
-    for i, (n, name) in enumerate(failed):
-        y, at = top + 12 + i * 21.6, top + (n - 0.5) * pitch
-        p.body.append(f'<path d="M82 {at:.1f}C100 {at:.1f} 100 {y - 5:.1f} 118 {y - 5:.1f}" stroke="{c["rule"]}" stroke-width="1.2" fill="none" opacity=".6"/>')
-        p.text(123, y, name, c["rule"], 14.5, mono=True)
+def crop(name: str, box: tuple[int, int, int, int], size: tuple[int, int] | None = None) -> str:
+    """A part of a screenshot as a data URL; with ``size``, as it looks once the whole picture was made that small."""
+    from PIL import Image
+
+    picture = Image.open(HERE / f"inputs/{name}.png").convert("RGB")
+    if size:
+        picture = picture.resize(size, Image.Resampling.LANCZOS).resize(picture.size, Image.Resampling.BICUBIC)
+    part = picture.crop(box)
+    part = part.resize((920, round(920 * part.height / part.width)), Image.Resampling.BICUBIC)
+    out = io.BytesIO()
+    part.save(out, "WEBP", quality=82)
+    return "data:image/webp;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def screenshots(theme: str) -> None:
+    """Two screenshots of one page: one can be sent smaller, the other cannot."""
+    c, sent = THEMES[theme], DATA["retina"]["sent"]
+    small = tuple(sent["size"])
+    p = Picture(1000, 498, c, f"Two screenshots of the same page. On a high-density display the letters stay sharp when it shrinks, so {sent['tokens']:,} tokens become {sent['out_tokens']:,}. On a large ordinary display they would blur, so that one is sent as it is.")
+    # The same two rows of the same table, cut out of both pictures and enlarged.
+    shots = (("retina", (1860, 707, 2340, 863)), ("dense", (640, 168, 770, 210)))
+    words = {
+        "retina": ("Letters stay sharp: sent smaller", f"{sent['tokens']:,} to {sent['out_tokens']:,} tokens", "answer", f"sent at {small[0]:,} × {small[1]}"),
+        "dense": ("Letters would blur: left as it is", f"{sent['tokens']:,} tokens, nothing saved", "muted", f"at {small[0]:,} × {small[1]}, not sent"),
+    }
+
+    def pair(p: Picture, name: str, box: tuple[int, int, int, int], x: float, y: float, w: float, k: float, taken: bool = True) -> None:
+        head, sub, color, below = words[name]
+        h = w * (box[3] - box[1]) / (box[2] - box[0])
+        p.text(x, y, head, c["ink"], 17 * k, weight=600)
+        p.text(x, y + 22 * k, sub, c[color], 15 * k, weight=600 if color == "answer" else 400)
+        parts = [("as taken, 2,560 × 1,440, enlarged here", crop(name, box), "muted")] if taken else []
+        parts.append((below, crop(name, box, small), "answer" if color == "answer" else "rule"))
+        for i, (label, data, tone) in enumerate(parts):
+            top = y + 62 * k + i * (h + 40 * k)
+            p.text(x, top - 9, label, c[tone], 14 * k)
+            p.body.append(f'<clipPath id="{name}{i}{w:g}"><rect x="{x:g}" y="{top:g}" width="{w:g}" height="{h:.1f}" rx="6"/></clipPath><image href="{data}" x="{x:g}" y="{top:g}" width="{w:g}" height="{h:.1f}" clip-path="url(#{name}{i}{w:g})"/>')
+            p.body.append(f'<rect x="{x:g}" y="{top:g}" width="{w:g}" height="{h:.1f}" rx="6" fill="none" stroke="{c["edge"] if tone != "rule" else c["rule"]}" stroke-width="1.5"/>')
+
+    for i, (name, box) in enumerate(shots):
+        pair(p, name, box, 24 + i * 488, 26, 464, 1)
+    p.h = round(26 + 62 + 2 * 464 * 156 / 480 + 40 + 14)
+    p.phone(lambda p: [pair(p, name, box, 8 + i * 238, 24, 226, 0.84, taken=False) for i, (name, box) in enumerate(shots)])
+    p.save(f"screenshots-{theme}.svg")
+
+
+def survives(theme: str) -> None:
+    """How much of the answer is left: the held-out part of benchmark/filters."""
+    c = THEMES[theme]
+    results = (HERE.parents[1] / "benchmark/filters/RESULTS.txt").read_text(encoding="utf-8")
+    total = [line for line in results.split("\n") if line.startswith("total")][-1]  # the last table is the held-out one
+    raw, *sizes = [int(n.replace(",", "")) for n in re.findall(r"\b\d[\d,]*\b(?!%)", total)]
+    new, ends, words, old = [int(n) for n in re.findall(r"(\d+)%", total)]
+    bars = [
+        ("Oracle Vector Agent, version 0.5", new, sizes[0]), ("Version 0.4, without the new filters", old, sizes[3]),
+        ("Keep lines that share words with the question", words, sizes[2]), ("Keep the beginning and the end", ends, sizes[1]),
+    ]
+
+    def draw(p: Picture, x: float, wide: float, y: float, gap: float, k: float) -> None:
+        for i, (name, share, size) in enumerate(bars):
+            top, color = y + i * gap, "answer" if i == 0 else "stripe"
+            p.text(x, top, name, c["ink"], 15 * k, weight=600 if i == 0 else 400)
+            p.rect(x, top + 10, wide, 22, c["panel"], r=3, extra=f'stroke="{c["edge"]}"')
+            p.rect(x, top + 10, wide * share / 100, 22, c[color], r=3)
+            p.text(x + wide + 14, top + 27, f"{share}%", c["answer" if i == 0 else "ink"], 19 * k, weight=600)
+            p.text(x + wide, top, f"in {100 * size / raw:.1f}% of the text", c["muted"], 14 * k, anchor="end")
+
+    p = Picture(1000, 300, c, f"Facts of the answer that are still in the shortened text, on 14 outputs kept aside for the test: {new}% with the filters, {old}% with version 0.4, {words}% when keeping lines that share words with the question, {ends}% when keeping the beginning and the end.")
+    p.text(24, 26, "Facts of the answer that the model still reads", c["ink"], 17, weight=600)
+    p.text(24, 48, f"14 real outputs that came after the filters were built, {raw / 1e6:.1f} million characters", c["muted"], 15)
+    draw(p, 24, 870, 86, 56, 1)
+
+    def narrow(p: Picture) -> None:
+        p.text(8, 20, "Facts of the answer that are still there", c["ink"], 18, weight=600)
+        short = ("Oracle Vector Agent 0.5", "Version 0.4", "Keep lines with your words", "Keep the beginning and end")
+        for i, (name, (_, share, _)) in enumerate(zip(short, bars)):
+            top, color = 33 + i * 27, "answer" if i == 0 else "stripe"
+            p.rect(8, top, 212 * share / 100, 20, c[color], r=3)
+            p.text(8 + 212 * share / 100 + 8, top + 16, f"{share}%", c["answer" if i == 0 else "ink"], 16, weight=600)
+            p.text(472, top + 16, name, c["ink" if i == 0 else "muted"], 15.5, weight=600 if i == 0 else 400, anchor="end")
+
+    p.phone(narrow)
+    p.save(f"survives-{theme}.svg")
+
+
+def how(theme: str) -> None:
+    """The whole idea in one picture: the output goes to Oracle whole and to the model short."""
+    c, case = THEMES[theme], DATA["build"]
+    source = capture("docker_build_fail")
+    hot = lambda line: "rule" if "Error: " in line or "ERROR: " in line or ">>>" in line else ""  # noqa: E731
+    p = Picture(1000, 404, c, f"Your agent runs docker build, which prints {case['chars']:,} characters. The plugin stores all of them in Oracle AI Database and gives the model the {case['out_chars']:,} that matter. The model can read any cut line back.")
+
+    def card(x: float, y: float, w: float, h: float, edge: str) -> None:
+        p.rect(x, y, w, h, c["panel"], r=10, extra=f'stroke="{c[edge]}" stroke-width="1.5"')
+
+    def arrow(path: str, tip: tuple[float, float], turn: int, color: str) -> None:
+        p.body.append(f'<path d="{path}" fill="none" stroke="{c[color]}" stroke-width="2"/><path d="M0 0L-9 -5.5V5.5Z" fill="{c[color]}" transform="translate({tip[0]} {tip[1]}) rotate({turn})"/>')
+
+    y, h = 44, 190
+    # The command and everything it prints.
+    p.text(24, 26, "Your agent runs a command", c["ink"], 17, weight=600)
+    card(24, y, 268, h, "edge")
+    p.text(42, y + 30, "$ docker build .", c["ink"], 14, mono=True)
+    sheet_of_stripes(p, 42, y + 46, 232, h - 62, source, hot, 130, apart=2.4)
+    # The plugin.
+    p.text(366, 26, "The plugin picks the lines", c["ink"], 17, weight=600)
+    card(366, y, 268, h, "answer")
+    for i, (words, color) in enumerate((("Errors stay", "rule"), ("What answers you stays", "answer"), ("Routine is cut and counted", "muted"))):
+        p.rect(386, y + 34 + i * 48, 4, 30, c[color], r=2)
+        p.text(402, y + 55 + i * 48, words, c["ink"], 16)
+    # What the model gets.
+    p.text(708, 26, "The model reads the short text", c["ink"], 17, weight=600)
+    card(708, y, 268, h, "edge")
+    out = case["out"].split("\n")
+    kept = [line for line in out if line.strip()]
+    for i, line in enumerate(kept):
+        p.rect(726, y + 46 + i * 2.5, min(1, len(line) / 130) * 232, 1.6, c["rule" if hot(line) else "db" if line.startswith("…") else "stripe"])
+    p.text(726, y + 30, "Step 6 broke, and why", c["ink"], 15)
+    p.text(24, y + h + 24, f"{case['chars']:,} characters", c["muted"], 16)
+    p.text(708, y + h + 24, f"{case['out_chars']:,} characters", c["answer"], 16, weight=600)
+    arrow(f"M298 {y + h / 2}H352", (360, y + h / 2), 0, "muted")
+    arrow(f"M640 {y + h / 2}H694", (702, y + h / 2), 0, "answer")
+    # The database.
+    foot = 322
+    card(24, foot, 952, 58, "db")
+    p.text(46, foot + 36, "Oracle AI Database", c["db"], 17, weight=600)
+    p.text(212, foot + 36, f"keeps the original, all {len(source)} lines, until you delete it", c["ink"], 17)
+    arrow(f"M500 {y + h + 6}V{foot - 14}", (500, foot - 6), 90, "db")
+    p.text(516, y + h + 50, "stored first", c["db"], 15)
+    arrow(f"M900 {foot - 6}V{y + h + 14}", (900, y + h + 6), -90, "db")
+    p.text(884, y + h + 50, "read back any line", c["db"], 15, anchor="end")
+
+    def narrow(p: Picture) -> None:
+        steps = ((f"docker build prints {case['chars']:,} characters", "ink"), ("Oracle AI Database stores all of them", "db"), (f"The model reads the {case['out_chars']:,} that matter", "answer"), ("Any cut line can be read back", "db"))
+        for i, (words, color) in enumerate(steps):
+            y = 34 + i * 48
+            p.rect(8, y - 21, 4, 32, c[color], r=2)
+            p.text(24, y, f"{i + 1}. {words}", c[color], 20, weight=600)
+
+    p.phone(narrow)
+    p.save(f"how-{theme}.svg")
+
+
+def meaning(theme: str) -> None:
+    """The question the log example misses, answered by a search that looks at meaning."""
+    c = THEMES[theme]
+    p = Picture(1000, 264, c, "Asked whether HTTPS is still valid, the small model alone puts a cache warning first. With the search by meaning in front of it, it finds the line that says the certificate was renewed.")
+    p.text(24, 34, ">", c["db"], 22, mono=True)
+    p.text(50, 34, EXTRAS["question"], c["ink"], 22, mono=True)
+    ways = (("words", "The small model alone", "ova spot"), ("meaning", "Search by meaning, then the small model", "ova spot --vector"))
+
+    def side(p: Picture, key: str, x: float, y: float, wide: float, size: float, clip: int, head: str, how: str) -> None:
+        found = EXTRAS[key]
+        right = "certificate renewed" in found["best"][0][2]
+        p.text(x, y, head, c["ink"], 17, weight=600)
+        p.text(x, y + 22, f"{how}, {found['seconds']} seconds", c["answer" if right else "muted"], 15, weight=600 if right else 400)
+        p.rect(x, y + 36, wide, 112, c["panel"], r=10, extra=f'stroke="{c["answer" if right else "edge"]}" stroke-width="1.5"')
+        for i, (_, _, line) in enumerate(found["best"]):
+            top = y + 66 + i * 30
+            hit = "certificate renewed" in line
+            if hit:
+                p.rect(x + 8, top - 17, wide - 16, 25, c["answer"], r=4, extra=f'opacity="{c["wash"]}"')
+            p.text(x + 18, top, line if len(line) <= clip else line[: clip - 1] + "…", c["answer" if hit else "muted"], size, mono=True)
+
+    for i, (key, head, how) in enumerate(ways):
+        side(p, key, 24 + i * 486, 84, 466, 12.6, 57, head, how)
+    p.phone(lambda p: [p.text(8, 18, "> " + EXTRAS["question"], c["ink"], 16, mono=True), *(p.text(8, 46 + i * 44, how + ", first of 240", c["muted"], 14) or p.text(8, 66 + i * 44, EXTRAS[key]["best"][0][2].split(" ", 1)[1], c["answer" if key == "meaning" else "muted"], 13.6, mono=True) for i, (key, _, how) in enumerate(ways))])
+    p.save(f"meaning-{theme}.svg")
+
+
+def conversation(theme: str) -> None:
+    """A long session, one bar per step: the short steps stay as they are, the long ones become a line."""
+    c, talk = THEMES[theme], EXTRAS["conversation"]
+    steps, row = talk["steps"], 22
+    before, after = talk["tokens_before"], talk["tokens_after"]
+    top = 76
+    p = Picture(1000, top + len(steps) * row + 8, c, f"A session of {len(steps)} steps and {before:,} tokens becomes {after:,} tokens. {talk['kept']} steps stay word for word, and {talk['compacted']} long outputs become one line each.")
+    p.text(24, 26, f"{before:,} tokens of conversation become {after:,}", c["ink"], 17, weight=600)
+    p.text(24, 48, f"{talk['kept']} steps stay word for word", c["answer"], 15, weight=600)
+    p.text(238, 48, f"{talk['compacted']} long outputs become one line each", c["db"], 15)
+    longest = max(step[2] for step in steps)
+    for i, (role, name, tokens, fate) in enumerate(steps):
+        y = top + i * row
+        folded = fate == "compact"
+        words = ("> " if role == "user" else "") + (name if len(name) <= 44 else name[:43] + "…")
+        p.text(24, y + 13, words, c["ink" if role == "user" else "muted"], 12.6, mono=True)
+        w = max(3, 440 * tokens / longest)
+        if folded:
+            p.rect(392, y + 2, w, 13, c["stripe"], r=2, extra='opacity=".45"')
+            p.rect(392, y + 2, 5, 13, c["db"], r=2)
+        else:
+            p.rect(392, y + 2, w, 13, c["answer"], r=2)
+        p.text(392 + w + 10, y + 13, f"{tokens:,}" + (" to one line" if folded else ""), c["db" if folded else "muted"], 13)
+
+    def narrow(p: Picture) -> None:
+        p.text(8, 24, f"{before:,} tokens become {after:,}", c["ink"], 20, weight=600)
+        p.text(8, 48, f"{talk['kept']} steps stay, {talk['compacted']} long ones become a line", c["muted"], 16)
+        for i, (_, name, tokens, _) in enumerate([step for step in steps if step[3] == "compact"]):
+            y = 78 + i * 46
+            p.text(8, y, name, c["muted"], 15, mono=True)
+            p.rect(8, y + 8, 340 * tokens / longest, 14, c["stripe"], r=2, extra='opacity=".45"')
+            p.rect(8, y + 8, 5, 14, c["db"], r=2)
+            p.text(18 + 340 * tokens / longest, y + 20, f"{tokens:,} tokens", c["db"], 14)
+
+    p.phone(narrow)
+    p.save(f"conversation-{theme}.svg")
 
 
 for name in THEMES:
+    how(name)
     closing(name)
+    build(name)
+    issues(name)
+    workbook(name)
+    screenshots(name)
+    survives(name)
     one_tool_call(name)
     three_questions(name)
+    meaning(name)
+    conversation(name)

@@ -72,7 +72,7 @@ The same 19 omp sessions from 24 and 25 December 2026, with 134 shortened result
 | **Net** | **$3.14** | **$5.49** |
 | **Share of the cost without the engine** | **2.7%** | **4.6%** |
 
-These are estimates, not a run with and one without. They were worked out from the session logs by [omp-agent-sim](https://github.com/jasperan/omp-agent-sim/blob/main/docs/savings.md), which follows every later request. `ova stats` sees tool results only, so it counts each saved token once, as uncached input. For a real before and after, see [Measured results](../README.md#what-it-saves-and-what-it-costs).
+These are estimates, not a run with and one without. They were worked out from the session logs by [omp-agent-sim](https://github.com/jasperan/omp-agent-sim/blob/main/docs/savings.md), which follows every later request. `ova stats` sees tool results only, so it counts each saved token once, as uncached input. For a real before and after, see [Measured results](../README.md#what-it-saves).
 
 ## Limits
 
