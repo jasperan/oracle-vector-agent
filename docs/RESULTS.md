@@ -11,12 +11,22 @@ The numbers behind the [README](../README.md#what-it-saves). Whether the answer 
 | Average per task | Without | With | Change (95% interval) |
 | --- | ---: | ---: | ---: |
 | Solved | 66.7% (178 of 267) | 63.7% (170 of 267) | −3.0 points (−7.5 to +1.5), unclear |
-| New input tokens | 29,130 | **25,820** | **−11.4%** (−17.5 to −4.3) |
-| All input tokens, cached ones too | 416,200 | 401,900 | −3.5% (−10.0 to +4.2), unclear |
-| Output tokens | 18,550 | 17,860 | −3.8% (−12.2 to +6.1), unclear |
 | Cost, USD | 0.0190 | 0.0181 | −4.6% (−10.0 to +1.7), unclear |
 | Requests to the model | 13.13 | 13.25 | +0.9% (−4.4 to +6.8), unclear |
 | Time, seconds | 257 | 276 | +7.3% (−5.5 to +22.3), unclear |
+
+And every token those runs used:
+
+| Tokens in all 267 runs | Without | With | Saved | Change (95% interval) |
+| --- | ---: | ---: | ---: | ---: |
+| New input | 7.78 M | 6.89 M | 0.88 M | **−11.4%** (−17.5 to −4.3) |
+| Cached input, read again | 103.36 M | 100.40 M | 2.95 M | −2.9% (−9.7 to +5.1), unclear |
+| All input | 111.14 M | 107.30 M | 3.84 M | −3.5% (−10.0 to +4.2), unclear |
+| Output | 4.95 M | 4.77 M | 0.19 M | −3.8% (−12.2 to +6.1), unclear |
+| All tokens | 116.09 M | 112.07 M | 4.02 M | −3.5% (−10.0 to +4.1), unclear |
+| Cost, USD | 5.066 | 4.831 | 0.234 | −4.6% (−10.0 to +1.7), unclear |
+
+Only new input is clearly lower. For the others the interval includes zero, so the saving may be chance. New input is what the model reads for the first time; cached input is the conversation sent again with every step, which costs much less per token.
 
 **Why so little.** There was not much to shorten. In 150 of the 267 runs with the plugin, no result was long enough. In the other 117 it shortened 227 results from 721,000 tokens to 172,000 (−76%). But most of what these tasks cost is the model's own writing and the conversation that is sent again with every step, and omp already shortens some output itself.
 
@@ -29,7 +39,7 @@ The numbers behind the [README](../README.md#what-it-saves). Whether the answer 
 - The number of passes was fixed before the first result. Time limits are the benchmark's own, and no run was repeated or left out. 23 runs hit their time limit, 11 without the plugin and 12 with it.
 - For 8 runs, 4 of each kind, the benchmark's own check ran out of time. They count as not solved. Six of them are all the runs of one task, `mailman`.
 - Every task counts the same. The intervals come from drawing whole tasks again, 10,000 times.
-- All containers shared one database. The plugin knows a project by its path, and every task lives in `/app`, so the [launcher](../benchmark/terminal_bench/isolated.py) made each container a project of its own. No run could see the results or fixes of another.
+- All containers shared one database. Version 0.5.0 knew a project by its path, and every task lives in `/app`, so the [launcher](../benchmark/terminal_bench/isolated.py) made each container a project of its own. No run could see the results or fixes of another.
 - Cost is what omp computes from the token counts and its price list.
 
 [Every run](../benchmark/terminal_bench/rows.jsonl) and [the scripts](../benchmark/terminal_bench). `python benchmark/terminal_bench/report.py show benchmark/terminal_bench/rows.jsonl` prints the table.

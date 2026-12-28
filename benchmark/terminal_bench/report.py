@@ -2,6 +2,7 @@
 
     python benchmark/terminal_bench/report.py collect JOB_DIR rows.jsonl
     python benchmark/terminal_bench/report.py show rows.jsonl
+    python benchmark/terminal_bench/report.py summary rows.jsonl summary.json
 
 Every task counts the same: its passes are averaged first. The ranges are 95%
 intervals from drawing whole tasks again, 10,000 times.
@@ -43,34 +44,57 @@ def collect(job: Path, out: Path) -> None:
     print(f"{len(rows)} runs")
 
 
-def show(file: Path) -> None:
+MEASURES = ("new_input", "cached_input", "all_input", "output", "all_tokens", "cost", "seconds", "requests")
+
+
+def read(file: Path) -> list[dict]:
     rows = [json.loads(line) for line in file.read_text().splitlines()]
+    for row in rows:
+        row["new_input"] = row["input"] + row["cache_write"]
+        row["cached_input"] = row["cache_read"]
+        row["all_input"] = row["new_input"] + row["cached_input"]
+        row["all_tokens"] = row["all_input"] + row["output"]
+    return rows
+
+
+def compare(rows: list[dict]) -> dict:
+    """Totals and averages of each arm; the changes are of the averages, in percent or points."""
     tasks = defaultdict(lambda: ([], []))
     for row in rows:
-        row["tokens_in"] = row["input"] + row["cache_read"] + row["cache_write"]
-        row["new_input"] = row["input"] + row["cache_write"]
         tasks[row["task"]][row["plugin"]].append(row)
-    both = {task: arms for task, arms in tasks.items() if arms[0] and arms[1]}
-    print(f"{len(rows)} runs, {len(both)} tasks with runs of both kinds")
-
-    def means(measure: str) -> list[tuple[float, float]]:
-        return [tuple(sum(row[measure] or 0 for row in arm) / len(arm) for arm in arms) for arms in both.values()]
-
-    def interval(pairs, statistic) -> tuple[float, float]:
-        rng = random.Random(0)
-        drawn = sorted(statistic(rng.choices(pairs, k=len(pairs))) for _ in range(10_000))
-        return drawn[250], drawn[9750]
-
+    both = [arms for arms in tasks.values() if arms[0] and arms[1]]
     average = lambda pairs, arm: sum(pair[arm] for pair in pairs) / len(pairs)
-    solved = means("solved")
+
+    def measure(name: str, change) -> dict:
+        pairs = [tuple(sum(row[name] or 0 for row in arm) / len(arm) for arm in arms) for arms in both]
+        rng = random.Random(0)
+        drawn = sorted(change(rng.choices(pairs, k=len(pairs))) for _ in range(10_000))
+        return {
+            "total": [round(sum(row[name] or 0 for arms in both for row in arms[arm]), 4) for arm in (0, 1)],
+            "average": [average(pairs, arm) for arm in (0, 1)],
+            "change": round(change(pairs), 1),
+            "interval": [round(drawn[250], 1), round(drawn[9750], 1)],
+        }
+
     points = lambda pairs: 100 * (average(pairs, 1) - average(pairs, 0))
-    low, high = interval(solved, points)
-    print(f"{'solved':12} {average(solved, 0):10.1%} {average(solved, 1):10.1%} {points(solved):+6.1f} points ({low:+.1f} to {high:+.1f})")
-    for measure in ("cost", "seconds", "requests", "tokens_in", "new_input", "output"):
-        pairs = means(measure)
-        change = lambda pairs: 100 * (average(pairs, 1) / average(pairs, 0) - 1)
-        low, high = interval(pairs, change)
-        print(f"{measure:12} {average(pairs, 0):10,.4g} {average(pairs, 1):10,.4g} {change(pairs):+6.1f}% ({low:+.1f} to {high:+.1f})")
+    percent = lambda pairs: 100 * (average(pairs, 1) / average(pairs, 0) - 1)
+    return {
+        "tasks": len(both),
+        "runs": [sum(len(arms[arm]) for arms in both) for arm in (0, 1)],
+        "solved": measure("solved", points),
+        **{name: measure(name, percent) for name in MEASURES},
+    }
+
+
+def show(rows: list[dict]) -> None:
+    result = compare(rows)
+    print(f"{len(rows)} runs, {result['tasks']} tasks with runs of both kinds")
+    print(f"{'':12} {'total':>26} {'average':>23}  change")
+    for name in ("solved", *MEASURES):
+        found, unit = result[name], " points" if name == "solved" else "%"
+        total = " ".join(f"{value:12,.{2 if name == 'cost' else 0}f}" for value in found["total"])
+        average = " ".join(f"{value:11,.4g}" for value in found["average"])
+        print(f"{name:12} {total:>26} {average:>23} {found['change']:+6.1f}{unit} ({found['interval'][0]:+.1f} to {found['interval'][1]:+.1f})")
     for arm, name in ((False, "without"), (True, "with")):
         mine = [row for row in rows if row["plugin"] == arm]
         errors = defaultdict(int)
@@ -80,7 +104,10 @@ def show(file: Path) -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "collect":
-        collect(Path(sys.argv[2]), Path(sys.argv[3]))
+    command, source = sys.argv[1], Path(sys.argv[2])
+    if command == "collect":
+        collect(source, Path(sys.argv[3]))
+    elif command == "summary":
+        Path(sys.argv[3]).write_text(json.dumps(compare(read(source)), indent=2) + "\n")
     else:
-        show(Path(sys.argv[2]))
+        show(read(source))

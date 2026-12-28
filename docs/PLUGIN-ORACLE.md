@@ -42,6 +42,8 @@ How the Python package shapes a tool result, and what it keeps in Oracle AI Data
 
 When a failure goes away, the code change between the two runs is stored as its fix. If the same failure comes back in any session on the same project, the note shows that change. Changes to more than 12 files are not stored, because they do not say what fixed anything. Values that look like passwords, tokens, or keys are replaced with `[redacted]`, which can miss some.
 
+A project is known by the first commit of its main line, which every clone and worktree shares. A checkout is known by that commit, its path and a random id in `~/.oracle-vector-agent/id`. So containers that share a database and a path such as `/app` see each other's fixes only if they hold the same repository, and never each other's last run. A repository without commits, a shallow clone, and one with so many commits that finding the first takes over a second are known by the id and the path. Records from version 0.5.0 and earlier, which used only the path, move to the new names the next time a check runs in a checkout that has its snapshots.
+
 To see what changed, `workspace.py` keeps snapshots of the working tree in a private Git repository in `~/.oracle-vector-agent/snapshots`. It never writes to your repository, and it skips files that Git ignores. Outside a Git repository, runs are not compared.
 
 ## Compacting a conversation

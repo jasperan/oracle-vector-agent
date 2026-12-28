@@ -1,8 +1,9 @@
 """Start the plugin's worker with every task container as a project of its own.
 
-All tasks live in `/app` and share one database, and the plugin knows a project
-by its path. Without this, a task would be shown the test results and the fixes
-of other tasks, and of an earlier attempt at the same one.
+All containers share one database, and the plugin knows a repository again in
+another container. Without this, an attempt at a task would be shown the fixes
+of an earlier one. Version 0.5.0, which was measured, knew a project only by its
+path, and all tasks live in `/app`.
 """
 
 import socket

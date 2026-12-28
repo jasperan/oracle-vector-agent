@@ -224,7 +224,7 @@ Shorter output is not the same as a smaller bill, so I measured the bill. An age
 
 - **It pays off when your agent reads long output whole.** Many agents already cut test reports with `tail`, and then little is left to save.
 - **It can take longer.** The agent sometimes opens lines again, which is one more step.
-- **On Terminal-Bench 2.0 I could not show a saving.** In 534 runs of its 89 tasks, with omp and Claude Haiku 5.5, the model read 11% less new text. Cost (−4.6%) and solved tasks (63.7% against 66.7% without the plugin) differ by no more than chance can explain. Most of those tasks print little. [The full table](docs/RESULTS.md#terminal-bench-20)
+- **On Terminal-Bench 2.0 I could not show a saving.** In 534 runs of its 89 tasks, with omp and Claude Haiku 5.5, the model read 11.4% less new input. Cached input (−2.9%), all input (−3.5%), output (−3.8%), cost (−4.6%) and solved tasks (63.7% against 66.7% without the plugin) differ by no more than chance can explain. Most of those tasks print little. [The full table](docs/RESULTS.md#terminal-bench-20)
 - **In my own everyday work it saves about 4.6% of the bill.** That is an [estimate from the logs of 19 sessions](docs/TOKENS.md#what-it-does-to-the-savings).
 
 The table is from version 0.4, before the filters for builds, MCP servers and pictures; Terminal-Bench ran with 0.5. [All numbers, and how I measured them](docs/RESULTS.md).
@@ -269,7 +269,7 @@ After a fix, the next test run starts with what changed. And when an old error c
 
 Results of tests, builds, and linters are compared with the previous run of the same check in the same checkout: pytest, unittest, Go, Cargo, Jest, Vitest, `node --test`, tsc, mypy, ruff, and ESLint. The note goes above the output and never replaces a failure that is still there. A run of a few selected tests speaks only for those tests.
 
-When a failure goes away, the code change that came before it is stored as its fix, for every later session on that project. This needs a Git repository. Yours is only read; snapshots go to a private one in `~/.oracle-vector-agent/snapshots`.
+When a failure goes away, the code change that came before it is stored as its fix, for every later session on that project. A project is known by its first commit, so your clones and containers of it share fixes, and two projects that both live in `/app` do not. This needs a Git repository. Yours is only read; snapshots go to a private one in `~/.oracle-vector-agent/snapshots`.
 
 ## Commands
 
