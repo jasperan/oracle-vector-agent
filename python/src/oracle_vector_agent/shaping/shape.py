@@ -36,7 +36,7 @@ from .classification import (
     is_json,
     read_extension,
 )
-from .envelope import split_job_log, strip_blobs, unwrap
+from .envelope import hide_marks, split_job_log, strip_blobs, unwrap
 from .listing import parse_columns, parse_log, parse_stat
 from .notebook import compact_notebook, is_notebook
 from .reads import declarations, headings, named_code, outline, strip_line_numbers
@@ -86,6 +86,8 @@ TEST_BUDGET = 1100
 TEST_BUDGET_PER_FAILURE = 450
 TEST_BUDGET_MAX = 9000
 
+# How `documents.py` starts the text of a PDF or an Office file: how long it is, and what it lacks.
+_ABOUT_RE = re.compile(r"\[.+ as text: .+\]$")
 _HEADING_RE = re.compile(r"\s{0,3}#{1,6}\s")
 _ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
 _TEST_FAILURE_RE = re.compile(
@@ -227,14 +229,15 @@ def _rank_units(ctx: CallContext, scorer: Scorer | None) -> Callable[[list[str]]
 
 
 class _Restoring:
-    """Stores the original of a text that was changed before it was shaped."""
+    """Stores a text with what was taken out of it before it was shaped."""
 
-    def __init__(self, sink: Sink, bare: str, original: str):
-        self._sink, self._bare, self._original = sink, bare, original
+    def __init__(self, sink: Sink, restore: Callable[[str], str]):
+        self._sink, self._restore = sink, restore
+        self.lines = 0
 
     def save(self, text: str, label: str) -> str:
-        # Anything else is the same JSON on lines of its own.
-        return self._sink.save(self._original if text == self._bare else _indent_json(self._original), label)
+        self.lines = text.count("\n") + 1
+        return self._sink.save(self._restore(text), label)
 
 
 def _finish(
@@ -411,18 +414,23 @@ def shape_tool_result(
     ctx = context or CallContext()
     if _passes_through(input_, input_.text.count("\n") + 1):
         return _unchanged(input_)
-    if inner := unwrap(input_):
-        outcome = shape_tool_result(inner, ctx, scorer, sink)
-        # The same text without its JSON escapes loses nothing.
-        return outcome if outcome.steps else _shorter(input_, inner.text, "unwrapped")
-    bare = strip_blobs(input_.text)
+    if envelope := unwrap(input_):
+        whole = _Restoring(sink, lambda text: text + envelope.tail) if sink is not None else None
+        outcome = shape_tool_result(envelope.inner, ctx, scorer, whole)
+        if not outcome.steps:
+            # The same text without its JSON escapes loses nothing.
+            return _shorter(input_, envelope.inner.text + envelope.tail, "unwrapped")
+        lines = whole.lines if whole else envelope.inner.text.count("\n") + 1
+        return _annotate(outcome, envelope.note(lines), lines + envelope.tail.count("\n")) if envelope.note else outcome
+    bare, restore = strip_blobs(input_.text)
     if bare != input_.text:
-        restoring = _Restoring(sink, bare, input_.text) if sink is not None else None
+        restoring = _Restoring(sink, restore) if sink is not None else None
         outcome = shape_tool_result(replace(input_, text=bare), ctx, scorer, restoring)
-        if outcome.steps:
-            outcome.steps.append("blobs")
-            return outcome
-        return _finish(input_, bare, "blobs", sink, {})
+        if not outcome.steps:
+            return _finish(input_, hide_marks(bare), "blobs", sink, {})
+        outcome.steps.append("blobs")
+        outcome.text = hide_marks(outcome.text)
+        return outcome
     lines = display_lines(input_.text)
     places = None
     if input_.tool == "bash" and (log := split_job_log(lines)):
@@ -499,6 +507,8 @@ def shape_tool_result(
             guess = source and not (scorer and ctx.query)
             named = named_code(lines, marks, ctx.query) if source else ()
             selected = outline(lines, marks, _budget(kind, size), None if guess else priorities, named)
+            if _ABOUT_RE.match(lines[0]):
+                selected = sorted({0, *selected})
             return _finish_selection(
                 input_,
                 shown,
@@ -533,11 +543,26 @@ def _finish_snapshot(
     cursor = 0
     for position in [*shown, len(view)]:
         if position > cursor:
-            body.append(f"… [lines {view[cursor][0] + 1}-{view[position - 1][0] + 1} omitted]")
+            # An entry stands for everything up to the next one.
+            after = view[position][0] if position < len(view) else input_.text.count("\n") + 1
+            body.append(f"… [lines {view[cursor][0] + 1}-{after} omitted]")
         if position < len(view):
             body.append(texts[position])
         cursor = position + 1
     return _finish(input_, "\n".join(body), "snapshot", sink, {"lines_in": input_.text.count("\n") + 1})
+
+
+def _annotate(outcome: ShapeOutcome, note: str, lines: int) -> ShapeOutcome:
+    """Add a line under a shortened text. Its original has ``lines`` lines with what the note is about."""
+    if outcome.artifact_ref:
+        body, _, rest = outcome.text.rpartition(f"\nFull output: {outcome.artifact_ref}")
+        outcome.artifact_ref = re.sub(r"\d+$", str(lines), outcome.artifact_ref)
+        outcome.text = f"{body}\n{note}\nFull output: {outcome.artifact_ref}{rest}"
+    else:
+        outcome.text += f"\n{note}"
+    outcome.stats["chars_out"] = len(outcome.text)
+    outcome.out_tokens = count_tokens(outcome.text)
+    return outcome
 
 
 def _shorter(input_: ShapeInput, text: str, step: str) -> ShapeOutcome:

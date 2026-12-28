@@ -29,7 +29,7 @@ def _joined(value: Any) -> str:
 
 
 def _size(value: Any) -> str:
-    if isinstance(value, str) and (known := re.search(r"([\d,]+ KB)\]$", value)):
+    if isinstance(value, str) and (known := re.search(r"([\d,]+ KB)\W?\d*\W?\]$", value)):
         return known[1]  # The data itself is out already.
     size = len(value) * 3 // 4 if isinstance(value, str) else len(json.dumps(value))
     return f"{max(1, size // 1024):,} KB"
@@ -69,9 +69,10 @@ def _output(output: dict[str, Any]) -> str:
     data = output.get("data") or {}
     parts = [f"[{kind}, {_size(data[kind])}]" for kind in data if kind.startswith(("image/", "video/", "application/"))]
     # Rich results carry the same content as text; the HTML is for a browser.
-    text = data.get("text/plain") or data.get("text/markdown") or data.get("text/html")
-    if text and not any(part.startswith("[image/") for part in parts):
-        parts.insert(0, _trim(_joined(text)))
+    text = next((_joined(data[kind]) for kind in ("text/plain", "text/markdown", "text/latex", "text/html") if data.get(kind)), "")
+    # `<Figure size 640x480 with 1 Axes>` says less than the picture's own line.
+    if text and not (parts and re.fullmatch(r"<.*>", text.strip())):
+        parts.insert(0, _trim(text))
     return "\n".join(parts)
 
 

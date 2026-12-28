@@ -12,16 +12,17 @@ How the Python package shapes a tool result, and what it keeps in Oracle AI Data
    - line ranges the model asked for itself, up to 20,000 characters, also in the shell (`sed -n 1,40p a.py`, `head -40 b.py`);
    - unclassified text under 2,400 characters;
    - anything that would shrink by less than 8%.
-2. **Classify it** (`classification.py`). Rules only, no model call: test report, structured data, source, documentation, search output, diff, log, or plain text. A shell command counts as a file read only when the program that prints is a reader such as `cat` or `sed`, so `python app.py | tail` is program output.
-3. **Score the lines.** `signals.py` finds failures, warnings, and words from the question. Up to 40 of the best lines, never two in a row, then go to the cross-encoder in the database, each together with the line before and after it. Neighbors of a ranked line inherit 85% of its score. A line's final score is three quarters ranker and one quarter signals; without a ranker, the signals decide alone.
+2. **Unpack it.** JSON around a text, encoded files, and the job name on every line of a CI log come off first (`envelope.py`), and PDF and Office files are opened (`documents.py`). Installs, web pages, notebooks, and listings have a form of their own: [What gets shortened, and how](FILTERS.md).
+3. **Classify it** (`classification.py`). Rules only, no model call: test report, structured data, source, documentation, search output, diff, log, or plain text. A shell command counts as a file read only when the program that prints is a reader such as `cat` or `sed`, so `python app.py | tail` is program output.
+4. **Score the lines.** `signals.py` finds failures, warnings, and words from the question. Up to 40 of the best lines, never two in a row, then go to the cross-encoder in the database, each together with the line before and after it. Neighbors of a ranked line inherit 85% of its score. A line's final score is three quarters ranker and one quarter signals; without a ranker, the signals decide alone.
 
    The question starts with what the agent is after right now: the description of the call, then the end of its last message, then your request. The ranker reads about 64 tokens of it, so the order matters.
-4. **Select** (`selection.py`). Required lines first (failures, summaries, exit status), then the best remaining lines with a little context, up to a character budget that grows with the input.
+5. **Select** (`selection.py`). Required lines first (failures, summaries, exit status), then the best remaining lines with a little context, up to a character budget that grows with the input.
 
    | Family | Always kept | Budget in characters |
    | --- | --- | --- |
    | Test report | failures, summary, exit status | 1,100 + 450 per failure, at most 9,000 |
-   | Structured data | fields outside the rows, failing rows | one line per shown row |
+   | Structured data | fields outside the rows, columns the question names | 3,000 to 8,000 |
    | Source | bodies the question names, then the best-ranked passages (up to 60% of the budget), then declarations | 1,500 to 6,000 |
    | Documentation | headings, best sections | 1,350 to 5,000 |
    | Log | strongest failures, last lines, exit status | 1,000 to 3,000 |
@@ -29,7 +30,7 @@ How the Python package shapes a tool result, and what it keeps in Oracle AI Data
    | Diff | file and hunk headers | 1,300 to 8,000 |
    | Text | first and last lines, strongest failures, exit status | 1,250 to 6,000 |
 
-5. **Store, then render** (`structured.py`, `selection.py`). The original is committed to Oracle first. If that fails, `shape` raises and the caller keeps the original result. Omitted runs become `… [lines 9-80 omitted: 71 INFO, 1 WARN]`, and the last line is `Full output: local://<id>.log:1-N`. One-line JSON is stored indented, so its parts can be read by line.
+6. **Store, then render** (`structured.py`, `selection.py`). The original is committed to Oracle first. If that fails, `shape` raises and the caller keeps the original result. Omitted runs become `… [lines 9-80 omitted: 71 INFO, 1 WARN]`, and the last line is `Full output: local://<id>.log:1-N`. One-line JSON is stored indented, so its parts can be read by line.
 
 ## Comparing checks
 

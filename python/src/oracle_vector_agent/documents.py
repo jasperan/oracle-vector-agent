@@ -7,12 +7,14 @@ the engine can show a long document as a map with the relevant passages.
 from __future__ import annotations
 
 import logging
+import posixpath
 import re
 import shlex
 import time
 import zipfile
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -25,18 +27,25 @@ EXTENSIONS = {".pdf", ".docx", ".pptx", ".xlsx", NOTEBOOK}
 MAX_BYTES = 60_000_000
 # A hook waits for the answer, so a long file is read as far as this allows.
 MAX_SECONDS = 8.0
-# XML of a small archive can unpack to gigabytes.
-MAX_PART_BYTES = 200_000_000
+# XML of a small archive can unpack to gigabytes, and takes ten times its size in memory.
+MAX_UNPACKED_BYTES = 40_000_000
 MAX_SHEET_ROWS = 5000
 MAX_CHARS = 1_000_000
 # Scanned pages have next to no text; only the picture helps there.
 _MIN_CHARS_PER_PAGE = 40
+# So many empty cells in a row are written out.
+_MAX_GAP = 30
 _PRINTERS = {"cat", "head", "tail", "less", "more", "bat", "strings"}
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 _S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+
+
+# Settings, and where a passage stood before a tracked move.
+_NOT_TEXT = {f"{_W}{name}" for name in ("pPr", "rPr", "sectPr", "sdtPr", "moveFrom")}
 
 
 def _document_path(input_: ShapeInput) -> Path | None:
@@ -47,10 +56,10 @@ def _document_path(input_: ShapeInput) -> Path | None:
             words = shlex.split(input_.command or "")
         except ValueError:
             return None
-        # Only a command that prints this one file; its output is replaced.
-        if len(words) < 2 or words[0] not in _PRINTERS:
+        # Only a command that prints this one file and nothing else; its output is replaced.
+        if len(words) != 2 or words[0] not in _PRINTERS:
             return None
-        name = words[-1]
+        name = words[1]
     elif input_.tool != "read":
         return None
     if not name or Path(name).suffix.lower() not in EXTENSIONS:
@@ -94,10 +103,7 @@ def extract(path: Path) -> str | None:
     if kind == ".pdf":
         return _pdf(path)
     with zipfile.ZipFile(path) as archive:
-        if any(info.file_size > MAX_PART_BYTES for info in archive.infolist() if info.filename.endswith(".xml")):
-            return None
-        reader = {".docx": _docx, ".pptx": _pptx, ".xlsx": _xlsx}[kind]
-        about, parts = reader(archive)
+        about, parts = {".docx": _docx, ".pptx": _pptx, ".xlsx": _xlsx}[kind](_Archive(archive))
     body = "\n".join(parts).strip()
     if len(body) > MAX_CHARS:
         body = body[:MAX_CHARS]
@@ -157,40 +163,91 @@ def _tidy(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def _part(archive: zipfile.ZipFile, name: str) -> ElementTree.Element | None:
-    try:
-        data = archive.read(name)
-    except KeyError:
-        return None
-    if b"<!DOCTYPE" in data[:2000]:
-        raise ValueError("a document type is not expected in an Office file")
-    return ElementTree.fromstring(data)
+class _Archive:
+    """The XML parts of an Office file. All of them together may not unpack to more than a limit."""
+
+    def __init__(self, archive: zipfile.ZipFile):
+        self._archive = archive
+        self._room = MAX_UNPACKED_BYTES
+        self.names = set(archive.namelist())
+
+    def part(self, name: str) -> ElementTree.Element | None:
+        if name not in self.names:
+            return None
+        with self._archive.open(name) as file:
+            # The size that the archive states may be wrong.
+            data = file.read(self._room + 1)
+        self._room -= len(data)
+        if self._room < 0:
+            raise ValueError("the file unpacks to more than is reasonable")
+        if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+            raise ValueError("a document type is not expected in an Office file")
+        return ElementTree.fromstring(data)
+
+    def links(self, name: str) -> dict[str, tuple[str, str]]:
+        """What the part points to: the kind and the name of each target, by id."""
+        folder, _, file = name.rpartition("/")
+        root = self.part(f"{folder}/_rels/{file}.rels")
+        return {
+            link.get("Id", ""): (
+                link.get("Type", "").rpartition("/")[2],
+                posixpath.normpath(posixpath.join("/", folder, link.get("Target", ""))).lstrip("/"),
+            )
+            for link in (root if root is not None else ())
+        }
 
 
-def _docx(archive: zipfile.ZipFile) -> tuple[str, list[str]]:
-    root = _part(archive, "word/document.xml")
+def _docx(archive: _Archive) -> tuple[str, list[str]]:
+    root = archive.part("word/document.xml")
     body = root.find(f"{_W}body") if root is not None else None
-    out: list[str] = []
-    for block in body if body is not None else ():
+    out = list(_blocks(body)) if body is not None else []
+    for kind, mark in (("footnote", ""), ("endnote", "e")):
+        notes = archive.part(f"word/{kind}s.xml")
+        for note in notes if notes is not None else ():
+            # The first two are the lines that separate notes from the page.
+            if note.get(f"{_W}type") is None and (text := " ".join(_run_text(p) for p in note.iter(f"{_W}p")).strip()):
+                out.append(f"[^{mark}{note.get(f'{_W}id')}]: {text}")
+    parts = {"pictures": "media/", "charts": "charts/", "comments": "comments.xml", "headers": "header", "footers": "footer"}
+    left = [what for what, start in parts.items() if any(name.startswith(f"word/{start}") for name in archive.names)]
+    return f"a document{', without its ' + ', '.join(left) if left else ''}", out
+
+
+def _inside(parent: ElementTree.Element, tag: str) -> Iterator[ElementTree.Element]:
+    """The rows or cells of a table, also those in a form, but not those of a table inside it."""
+    for child in parent:
+        if child.tag == tag:
+            yield child
+        elif child.tag != f"{_W}tbl":
+            yield from _inside(child, tag)
+
+
+def _blocks(parent: ElementTree.Element) -> Iterator[str]:
+    for block in parent:
         if block.tag == f"{_W}p":
-            out.append(_paragraph(block))
+            yield _paragraph(block)
         elif block.tag == f"{_W}tbl":
-            for row in block.iter(f"{_W}tr"):
-                cells = (" ".join(_run_text(p) for p in cell.iter(f"{_W}p")).strip() for cell in row.findall(f"{_W}tc"))
-                out.append("| " + " | ".join(cells) + " |")
-            out.append("")
-    return "a document", out
+            for row in _inside(block, f"{_W}tr"):
+                cells = (" ".join(_run_text(p) for p in cell.iter(f"{_W}p")).strip() for cell in _inside(row, f"{_W}tc"))
+                yield "| " + " | ".join(cells) + " |"
+            yield ""
+        elif block.tag not in _NOT_TEXT:
+            # Forms, templates and tracked insertions put paragraphs in boxes.
+            yield from _blocks(block)
 
 
-def _run_text(paragraph: ElementTree.Element) -> str:
+def _run_text(parent: ElementTree.Element) -> str:
     parts = []
-    for node in paragraph.iter():
+    for node in parent:
         if node.tag == f"{_W}t":
             parts.append(node.text or "")
         elif node.tag == f"{_W}tab":
             parts.append("\t")
         elif node.tag == f"{_W}br":
             parts.append("\n")
+        elif node.tag in (f"{_W}footnoteReference", f"{_W}endnoteReference"):
+            parts.append(f"[^{'e' * (node.tag == f'{_W}endnoteReference')}{node.get(f'{_W}id')}]")
+        elif node.tag not in _NOT_TEXT:
+            parts.append(_run_text(node))
     return "".join(parts)
 
 
@@ -205,23 +262,21 @@ def _paragraph(paragraph: ElementTree.Element) -> str:
     return f"- {text}" if text and paragraph.find(f"{_W}pPr/{_W}numPr") is not None else text
 
 
-def _numbered(archive: zipfile.ZipFile, pattern: str) -> Iterator[tuple[int, str]]:
-    found = ((re.fullmatch(pattern, name), name) for name in archive.namelist())
-    yield from sorted((int(match[1]), name) for match, name in found if match)
-
-
-def _pptx(archive: zipfile.ZipFile) -> tuple[str, list[str]]:
+def _pptx(archive: _Archive) -> tuple[str, list[str]]:
+    show = "ppt/presentation.xml"
+    root, links = archive.part(show), archive.links(show)
+    order = [links[slide.get(_REL, "")][1] for slide in root.iter(f"{_P}sldId")] if root is not None else []
     out: list[str] = []
-    count = 0
-    for number, name in _numbered(archive, r"ppt/slides/slide(\d+)\.xml"):
-        count += 1
-        lines = _slide_lines(_part(archive, name))
-        out += [f"## Slide {number}: {lines[0] if lines else '(no text)'}", *lines[1:]]
-        notes = _slide_lines(_part(archive, f"ppt/notesSlides/notesSlide{number}.xml"))
-        if notes := [line for line in notes if not line.isdigit()]:
-            out += ["Notes:", *notes]
+    for number, name in enumerate(order, 1):
+        slide = archive.part(name)
+        lines = _slide_lines(slide)
+        hidden = " (hidden)" if slide is not None and slide.get("show") == "0" else ""
+        out += [f"## Slide {number}{hidden}: {lines[0] if lines else '(no text)'}", *lines[1:]]
+        for kind, target in archive.links(name).values():
+            if kind == "notesSlide" and (notes := [line for line in _slide_lines(archive.part(target)) if not line.isdigit()]):
+                out += ["Notes:", *notes]
         out.append("")
-    return f"{count} slide{'s' * (count != 1)}", out
+    return f"{len(order)} slide{'s' * (len(order) != 1)}, without pictures and charts", out
 
 
 def _slide_lines(root: ElementTree.Element | None) -> list[str]:
@@ -231,43 +286,104 @@ def _slide_lines(root: ElementTree.Element | None) -> list[str]:
     return [text for text in texts if text]
 
 
-def _xlsx(archive: zipfile.ZipFile) -> tuple[str, list[str]]:
-    strings = _part(archive, "xl/sharedStrings.xml")
+def _xlsx(archive: _Archive) -> tuple[str, list[str]]:
+    strings = archive.part("xl/sharedStrings.xml")
     shared = ["".join(t.text or "" for t in item.iter(f"{_S}t")) for item in strings] if strings is not None else []
-    book = _part(archive, "xl/workbook.xml")
-    links = _part(archive, "xl/_rels/workbook.xml.rels")
-    targets = {link.get("Id"): link.get("Target", "") for link in links} if links is not None else {}
+    book, links = archive.part("xl/workbook.xml"), archive.links("xl/workbook.xml")
+    formats = _formats(archive.part("xl/styles.xml"))
+    settings = book.find(f"{_S}workbookPr") if book is not None else None
+    # Excel for Mac once counted days from 1904.
+    first_day = datetime(1904, 1, 1) if settings is not None and settings.get("date1904") in ("1", "true") else datetime(1899, 12, 30)
     out: list[str] = []
     sheets = list(book.iter(f"{_S}sheet")) if book is not None else []
     for position, sheet in enumerate(sheets, 1):
         # Some writers leave the list of targets out and rely on the order.
-        target = (targets.get(sheet.get(_REL)) or f"worksheets/sheet{position}.xml").lstrip("/")
-        root = _part(archive, target if target.startswith("xl/") else f"xl/{target}")
+        target = links.get(sheet.get(_REL, ""), ("", f"xl/worksheets/sheet{position}.xml"))[1]
+        root = archive.part(target)
         rows = list(root.iter(f"{_S}row")) if root is not None else []
-        out.append(f"## Sheet: {sheet.get('name')} ({len(rows)} rows)")
+        hidden = ", hidden" if sheet.get("state", "visible") != "visible" else ""
+        out.append(f"## Sheet: {sheet.get('name')} ({len(rows)} rows{hidden})")
         for row in rows[:MAX_SHEET_ROWS]:
-            cells = _row_cells(row, shared)
+            cells = _row_cells(row, shared, formats, first_day)
             if any(cells):
                 out.append(f"{row.get('r')}| " + " | ".join(cells))
         if len(rows) > MAX_SHEET_ROWS:
             out.append(f"[{len(rows) - MAX_SHEET_ROWS} more rows are not here]")
         out.append("")
-    return f"{len(sheets)} sheet{'s' * (len(sheets) != 1)}, values without formulas", out
+    return f"{len(sheets)} sheet{'s' * (len(sheets) != 1)}, values and not the formulas behind them", out
 
 
-def _row_cells(row: ElementTree.Element, shared: list[str]) -> list[str]:
+def _formats(styles: ElementTree.Element | None) -> list[str]:
+    """What a number of each cell style is: a date, a time, a number of hours, a percentage, or just a number."""
+    if styles is None:
+        return []
+    codes = {int(f.get("numFmtId", 0)): f.get("formatCode", "") for f in styles.iter(f"{_S}numFmt")}
+
+    def kind(number: int) -> str:
+        if number in (9, 10):
+            return "percent"
+        if number == 46:
+            return "hours"
+        if number in (18, 19, 20, 21, 45, 47):
+            return "time"
+        if number in (14, 15, 16, 17, 22):
+            return "date"
+        # `[h]:mm` counts on after 24 hours.
+        if re.search(r"\[(?:h+|m+|s+)\]", codes.get(number, ""), re.IGNORECASE):
+            return "hours"
+        # Text in quotes and colors or locales in brackets are not part of the pattern.
+        code = re.sub(r'"[^"]*"|\\.|\[[^\]]*\]', "", codes.get(number, "")).lower().split(";")[0]
+        if "%" in code:
+            return "percent"
+        if re.search(r"[yd]", code):
+            return "date"
+        return "time" if re.search(r"h|s|m", code) and "general" not in code else ""
+
+    table = styles.find(f"{_S}cellXfs")
+    return [kind(int(style.get("numFmtId", 0))) for style in (table if table is not None else ())]
+
+
+def _number(text: str, kind: str, first_day: datetime) -> str:
+    try:
+        value = float(text)
+        if kind == "percent":
+            return f"{100 * value:.4f}".rstrip("0").rstrip(".") + "%"
+        # A time of day that is over a day long is a sum of times.
+        if kind == "hours" or (kind == "time" and 1 <= value < 366):
+            seconds = round(86400 * value)
+            return f"{seconds // 3600}:{seconds // 60 % 60:02}:{seconds % 60:02}"
+        moment = first_day + timedelta(seconds=round(86400 * value))
+    except (ValueError, OverflowError):
+        return text
+    if kind == "time" and value < 1:
+        return moment.strftime("%H:%M:%S")
+    return moment.strftime("%Y-%m-%d" if value == int(value) else "%Y-%m-%d %H:%M:%S")
+
+
+def _row_cells(row: ElementTree.Element, shared: list[str], formats: list[str], first_day: datetime) -> list[str]:
     cells: list[str] = []
     for cell in row.iter(f"{_S}c"):
+        name = re.match(r"[A-Z]*", cell.get("r", ""))[0]  # type: ignore[index]
         column = 0
-        for letter in re.match(r"[A-Z]*", cell.get("r", ""))[0]:  # type: ignore[index]
+        for letter in name[:4]:
             column = 26 * column + ord(letter) - 64
-        # Empty cells are not in the file.
-        cells += [""] * (column - 1 - len(cells))
+        # Empty cells are not in the file. A value far to the right says where it is.
+        gap = column - 1 - len(cells)
+        far = gap > _MAX_GAP
+        if not far:
+            cells += [""] * gap
         value = cell.find(f"{_S}v")
+        kind = cell.get("t")
+        style = int(cell.get("s", 0))
         text = value.text or "" if value is not None else "".join(t.text or "" for t in cell.iter(f"{_S}t"))
-        if cell.get("t") == "s" and text:
+        if kind == "s" and text:
             text = shared[int(text)]
-        elif cell.get("t") == "b":
+        elif kind == "b":
             text = "true" if text == "1" else "false"
-        cells.append(" ".join(text.split()))
+        elif kind in (None, "n") and text and style < len(formats) and formats[style]:
+            text = _number(text, formats[style], first_day)
+        elif not text and (formula := cell.find(f"{_S}f")) is not None:
+            text = f"={formula.text or '…'} (not calculated)"
+        text = " ".join(text.split())
+        cells.append(f"{name}={text}" if far else text)
     return cells

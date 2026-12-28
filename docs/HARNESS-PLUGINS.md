@@ -4,13 +4,13 @@ One engine, nine coding agents. Each adapter hands a finished tool result to the
 
 | Agent | Tested with | Where it hooks in | Tools shaped | Failed commands | Reads omitted lines with |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | 2.1.346 | mod, `tool.call` | Bash, Read, Grep | shaped | `read_artifact` tool |
+| Claude Code | 2.1.346 | mod, `tool.call` | Bash, Read, Grep, MCP tools | shaped | `read_artifact` tool |
 | Codex CLI | 0.177.4 | `PostToolUse` hook | shell, MCP tools | shaped | `read_artifact` over MCP |
 | Gemini CLI | 0.74.1 | `AfterTool` hook | shell, reads, search, MCP tools | shaped | `read_artifact` over MCP |
 | Qwen Code | 0.31.0 | `PostToolUse` hook | shell, reads, search, MCP tools | not shaped | `read_artifact` over MCP |
 | Cline CLI | 3.0.77 | plugin, `afterTool` | commands, reads, search | shaped | `read_artifact` tool |
-| pi | 1.10.0 | extension, `tool_result` | bash, read, grep, find, ls | shaped | its own `read` |
-| omp | 19.8.14 | extension, `tool_result` | bash, read | shaped | its own `read` |
+| pi | 1.12.0 | extension, `tool_result` | bash, read, grep, find, ls | shaped | its own `read` |
+| omp | 19.8.15 | extension, `tool_result` | bash, read, MCP tools | shaped | its own `read` |
 | OpenCode | 2.0.18 | plugin, `execute.after` | shell, read, grep, glob | shaped | its own `read` |
 | Crush, other MCP clients | 0.94.1 | MCP proxy | tools of proxied MCP servers | shaped | `read_artifact` over MCP |
 
@@ -45,12 +45,13 @@ Without `-- <command>`, `oracle-vector-agent mcp` serves `read_artifact` alone.
 
 ## What to know about each agent
 
-- **Claude Code** needs 2.1.287 or later for mods. A shaped failing command keeps its `Exit code N` line but loses the error flag, because Claude Code only accepts a normal result as a replacement. Claude Code numbers every line of a read, so a shaped read starts with a note saying which numbers are the file's.
+- **Claude Code** needs 2.1.287 or later for mods. A shaped failing command keeps its `Exit code N` line but loses the error flag, because Claude Code only accepts a normal result as a replacement. Claude Code numbers every line of a read, so a shaped read starts with a note saying which numbers are the file's. PDF, Word, PowerPoint and Excel files arrive as text, also where Claude Code refuses to read them, and notebooks over 6,000 characters as an outline of their cells. Ask for `pages` of a PDF to see them as pictures. Screenshots get smaller [if they stay readable](FILTERS.md#pictures). What the agent recalls with `read_artifact` is never shaped again.
+- **pi** shrinks pictures to 2,000 pixels itself. For recent Claude models the adapter goes further [if they stay readable](FILTERS.md#pictures). Office files arrive as text. Tools that other extensions add are left alone.
 - **Codex CLI** runs plugin hooks only after you trust them in `/hooks`. Its hook event has no exit status, so a shaped failure shows the output but not the code. It has no output rewrite either: the replacement arrives as hook feedback, and the terminal shows `PostToolUse Blocked`.
 - **Gemini CLI** has no output rewrite. The replacement arrives as a denied result, prefixed with `Tool result blocked:`, and the text says that nothing was blocked. Its `<untrusted_context>` markers are kept around the output.
 - **Qwen Code** needs 0.30.5 or later. A command with a non-zero exit fires `PostToolUseFailure`, which cannot replace output, so failing test runs reach the model in full. The model finds `read_artifact` through Qwen's `tool_search`.
 - **Cline** gives a hook three seconds. The adapter ranks at most 24 lines per result to stay inside that, and a result that arrives while the worker is still starting is left as it is. Cline copies the plugin when it installs, so run `scripts/install.sh cline` again after an update.
-- **omp** (Oh My Pi) condenses some results itself: outlines of source and Markdown files, test-run summaries, capped `grep` and `glob`. The adapter leaves those alone and shapes long shell output and whole-file reads. When omp cuts the middle out of a long output, the adapter ranks the complete text (up to 4 MB), so a failure in the middle still shows. `local://` belongs to omp, so the original is also saved as an omp spill file and the reference points there; it works in every omp tool, even when the database is down. Results of tool calls made from `eval` code and output of background jobs are not shaped. Subagents share one worker.
+- **omp** (Oh My Pi) condenses some results itself: outlines of source and Markdown files, test-run summaries, capped `grep` and `glob`. The adapter leaves those alone and shapes long shell output and whole-file reads. When omp cuts the middle out of a long output, or the ends of its long lines, the adapter ranks the complete text (up to 4 MB), so a failure in the middle still shows, and JSON on one line can be read. omp may run the tools of an MCP server as shell commands, such as `mcp-github list_issues`; both forms are shaped. Pictures and documents stay as omp sends them. `local://` belongs to omp, so the original is also saved as an omp spill file and the reference points there; it works in every omp tool, even when the database is down. Results of tool calls made from `eval` code and output of background jobs are not shaped. Subagents share one worker.
 - **Crush** has a `PreToolUse` hook but nothing that runs after a tool. Rewriting its shell commands to pipe through the engine would change what its permission rules see, so built-in tools are left alone and only MCP servers are proxied.
 - **Windows:** pi, omp, OpenCode, and Cline run natively. The others use a Unix socket; run them in WSL.
 

@@ -31,9 +31,11 @@ _PASSIVE = {
 # What reads best on one line with everything in it.
 _LINES = {"listitem", "row", "article", "paragraph", "heading"}
 _LINE_CHARS = 700
-_URL_CHARS = 90
-# Wording that every item repeats, such as a hint for screen readers, is shown so often.
+_URL_CHARS = 200
+# Wording that every item repeats, such as a hint for screen readers, is shown whole
+# this often, and after that by how it starts.
 _REPEATS = 2
+_REPEATED_CHARS = 20
 
 
 @dataclass
@@ -110,7 +112,7 @@ def _label(node: _Node, inside: bool) -> str:
         return "" if re.fullmatch(r"\W*", words) else words
     if not words:
         words = " ".join(_says(node).split())
-    if node.name and node.text and node.text not in node.name:
+    if node.name and node.text and node.text != node.name:
         words = f"{node.name}: {node.text}"
     url = node.url if len(node.url) <= _URL_CHARS else f"{node.url[:_URL_CHARS]}…"
     return " ".join(filter(None, [node.role, f'"{words}"' if words else "", node.ref, node.state, url]))
@@ -173,11 +175,16 @@ def _drop_repeats(root: _Node) -> None:
         for child in node.children:
             yield from walk(child)
 
+    nodes = list(walk(root))
+    # Two names that start alike have to stay apart: `Deployment to production failed`.
+    alike: dict[str, set[str]] = {}
+    for node in nodes:
+        alike.setdefault(node.name.strip(" ·•|")[:_REPEATED_CHARS], set()).add(node.name.strip(" ·•|"))
     seen: Counter[str] = Counter()
-    for node in walk(root):
+    for node in nodes:
         node.name, node.text = node.name.strip(" ·•|"), node.text.strip(" ·•|")
         # Short words may be data: a column of "open" has to stay a column.
-        if node.role in _PASSIVE and not node.clickable and len(node.name) > 20:
+        if node.role in _PASSIVE and not node.clickable and len(node.name) > _REPEATED_CHARS:
             seen[node.name] += 1
-            if seen[node.name] > _REPEATS:
-                node.name = ""
+            if seen[node.name] > _REPEATS and len(alike[node.name[:_REPEATED_CHARS]]) == 1:
+                node.name = f"{node.name[:_REPEATED_CHARS].rstrip()}…"

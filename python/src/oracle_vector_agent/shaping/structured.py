@@ -64,18 +64,31 @@ _DULL_RE = re.compile(
 )
 # Of a nested object that has a name, such as a user, this much more is shown
 # when there is no room for all of it.
-_NESTED_RE = re.compile(r"^(?:date|state|status|value|count|total|\w*error\w*|message|reason|type|conclusion)$", re.IGNORECASE)
+_NESTED_RE = re.compile(
+    r"^(?:date|state|status|value|count|total|\w*error\w*|message|reason|type|conclusion|severity|success|passed|ok|result)$",
+    re.IGNORECASE,
+)
+# What a label or a user has besides its name.
+_DECORATION = {"color", "default"}
+# An object with no more fields than this is shown with all of them.
+_SMALL_OBJECT = 4
 _NOTHING = {"", "0", "false", "{}", "[]"}
 # The next call needs these as they are, so the first of them always stays, and
 # neither it nor a path is ever cut short.
 _IDENTITIES = ("number", "key", "id", "uuid", "sha", "ref", "ts", "slug")
-_WHOLE_RE = re.compile(r"(?:^|[._ ])(?:path|file|file_?name|full_name|names?)$", re.IGNORECASE)
+_WHOLE_RE = re.compile(
+    r"(?:^|[._ ])(?:path|file|file_?name|full_name|names?|\w*_?(?:id|url|sha|sha\d+|hash|digest|uuid))$", re.IGNORECASE
+)
+# A longer name or link is cut all the same.
+_WHOLE_CHARS = 200
 # Identifiers for machines that repeat another one, and notes to whoever fills in a form.
 _OPAQUE = {"node_id", "gravatar_id"}
-# A nested object with more fields than this is more than its name.
-_SMALL_OBJECT = 4
+# A table with more columns is one of maps, whose keys are data.
+_MAX_COLUMNS = 100
+# Arrays of this length or more that sit side by side are the columns of a table.
+_MIN_SERIES = 12
+_AXIS_RE = re.compile(r"^(?:x|t|ts|.*(?:time|date|day|hour|month|year|index|label|categor|name|id|key)\w*)$", re.IGNORECASE)
 _TREE_KEYS = {"name", "type", "children", "path", "size"}
-_COMMENT_RE = re.compile(r"<!--.*?-->\s*", re.DOTALL)
 _WS = re.compile(r"[ \t\n\r]*").match
 _DECODER = json.JSONDecoder()
 
@@ -112,14 +125,23 @@ def _is_link(value: Any) -> bool:
 
 
 def _scalar(value: Any) -> str:
+    if value is None:
+        return "null"
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value)
 
 
 def _plain(text: str) -> str:
-    """Text as its readers see it, without the comments of a template."""
-    return _COMMENT_RE.sub("", text) if "<!--" in text else text
+    """Text as its readers see it, where comments are not shown. That there was one is."""
+    if "<!--" not in text:
+        return text
+    out = []
+    at = 0
+    while (start := text.find("<!--", at)) >= 0 and (end := text.find("-->", start)) >= 0:
+        out += [text[at:start], "[comment]"]
+        at = end + 3
+    return "".join([*out, text[at:]])
 
 
 def _stems(words: set[str]) -> set[str]:
@@ -163,16 +185,9 @@ def _named(names: list[str]) -> str:
     return ", ".join(names[:MAX_NAMED]) + (f", and {more} more" if more > 0 else "")
 
 
-def _name_of(item: Any) -> str | None:
-    """One word for an object, such as the name of a label."""
-    if isinstance(item, dict):
-        return next((_scalar(item[key]) for key in _NAMES if isinstance(item.get(key), (str, int))), None)
-    return None if isinstance(item, list) else _scalar(item)
-
-
 @dataclass
 class Table:
-    """Rows of text cells, and the lines each row has in the original."""
+    """Rows of text cells, and the lines each row has in the original, if it stands in one place."""
 
     rows: list[dict[str, str]]
     lines: list[tuple[int, int]]
@@ -193,16 +208,26 @@ def _same_everywhere(rows: list[dict[str, str]], columns: list[str]) -> dict[str
     return same if len(same) < len(columns) else {}
 
 
-def _repeated(rows: list[dict[str, str]], columns: list[str]) -> set[str]:
-    """Columns that say nothing, or what an earlier one says: the committer is mostly the author."""
-    found: set[str] = set()
-    seen: list[list[str]] = []
+def _repeated(rows: list[dict[str, str]], columns: list[str], asked: set[str]) -> dict[str, str]:
+    """Columns that say nothing, or what an earlier one says: the committer is mostly the author.
+
+    Each comes with how to name it in the note about hidden columns.
+    """
+    found: dict[str, str] = {}
+    seen: dict[str, list[str]] = {}
     for name in columns:
         cells = [row.get(name, "") for row in rows]
-        if set(cells) <= _NOTHING or any(sum(map(str.__eq__, cells, other)) >= 0.8 * len(rows) for other in seen):
-            found.add(name)
+        if set(cells) <= _NOTHING:
+            found[name] = name
+            continue
+        alike = {other: sum(map(str.__eq__, cells, theirs)) for other, theirs in seen.items()}
+        twin = max(alike, key=alike.__getitem__, default=None)
+        if twin and alike[twin] == len(rows):
+            found[name] = f"{name} (= {twin})"
+        elif twin and alike[twin] >= 0.8 * len(rows) and not _stems(extract_words(name)) & asked:
+            found[name] = name
         elif len(set(cells)) > 2:  # Two flags that agree are still two facts.
-            seen.append(cells)
+            seen[name] = cells
     return found
 
 
@@ -236,28 +261,40 @@ def render_table(table: Table, budget: int, query: str, rank: Rank) -> str:
     identity = next((known[name] for name in _IDENTITIES if name in known), None)
     whole = {name for name in columns if name == identity or _WHOLE_RE.search(name)}
 
-    def width(names: list[str], limit: int) -> int:
-        return sum(min(len(row.get(name, "")), 200 if name in whole else limit) + 1 for row in rows for name in names)
+    def widths(limit: int) -> dict[str, int]:
+        found = dict.fromkeys(columns, len(rows))
+        for row in rows:
+            for name, cell in row.items():
+                if name in found:
+                    found[name] += min(len(cell), _WHOLE_CHARS if name in whole else limit)
+        return found
 
     hidden: list[str] = []
     asked = _stems(extract_words(query))
-    if width(columns, _CELL_LIMITS[1]) > budget:
+    if sum(widths(_CELL_LIMITS[1]).values()) > budget:
         # Tell the rows apart with few columns, for as many rows as possible.
-        repeated = _repeated(rows, columns)
+        every = columns
+        if len(columns) > _MAX_COLUMNS:
+            filled = Counter(name for row in rows for name in row)
+            most = sorted(columns, key=lambda name: (name != identity, not _stems(extract_words(name)) & asked, -filled[name]))
+            columns = sorted(most[:_MAX_COLUMNS], key=columns.index)
+        repeated = _repeated(rows, columns, asked)
         worth = {name: _worth(name, rows, asked) + 5 * (name == identity) for name in columns if name not in repeated}
         ranked = sorted(worth, key=lambda name: (-worth[name], columns.index(name)))
-        while len(ranked) > _MIN_COLUMNS and (width(ranked, _CELL_LIMITS[-2]) > budget or worth[ranked[-1]] < _MIN_WORTH):
-            ranked.pop()
-        hidden = [name for name in columns if name not in ranked]
+        narrow = widths(_CELL_LIMITS[-2])
+        total = sum(narrow[name] for name in ranked)
+        while len(ranked) > _MIN_COLUMNS and (total > budget or worth[ranked[-1]] < _MIN_WORTH):
+            total -= narrow[ranked.pop()]
+        hidden = [repeated.get(name, name) for name in every if name not in ranked]
         columns = [name for name in columns if name in ranked]
-    limit = next((size for size in _CELL_LIMITS if width(columns, size) <= budget), _CELL_LIMITS[-1])
+    limit = next((size for size in _CELL_LIMITS if sum(widths(size).values()) <= budget), _CELL_LIMITS[-1])
 
     starts = {name: _shared_start([row[name] for row in rows if row.get(name)]) for name in columns}
     starts = {name: start for name, start in starts.items() if len(start) >= _MIN_START}
 
     def write(index: int) -> str:
         cells = (
-            _cell(rows[index].get(name, "").removeprefix(starts.get(name, "")), 200 if name in whole else limit, asked)
+            _cell(rows[index].get(name, "").removeprefix(starts.get(name, "")), _WHOLE_CHARS if name in whole else limit, asked)
             for name in columns
         )
         return "|".join(cells).rstrip("|")
@@ -267,20 +304,22 @@ def render_table(table: Table, budget: int, query: str, rank: Rank) -> str:
     weights = table.weights or _marked(rows, asked)
     shown = _choose_rows(rows, written, budget, rank, weights)
     # Where a row stands in the original matters once something of it is missing.
-    numbered = bool(hidden) or clipped or table.shortened
+    numbered = bool(table.lines) and (bool(hidden) or clipped or table.shortened)
     header = "|".join(f"{name} ({starts[name]}…)" if name in starts else name for name in columns)
     out = [f"({len(rows)} {table.noun}) {'line|' if numbered else ''}{header}"]
     cursor = 0
     for index in [*shown, len(rows)]:
         if index > cursor:
-            first, last = table.lines[cursor][0], table.lines[index - 1][1]
+            place = f": {_lines(table.lines[cursor][0], table.lines[index - 1][1])}" if table.lines else ""
             which = f"{table.noun} {cursor + 1}-{index}" if index - cursor > 1 else f"{table.noun[:-1]} {index}"
-            out.append(f"… [{which} omitted: {_lines(first, last)}]")
+            out.append(f"… [{which} omitted{place}]")
         if index < len(rows):
             out.append(f"{table.lines[index][0]}|{written[index]}" if numbered else written[index])
         cursor = index + 1
     if same:
-        out.append("Same in every row: " + "; ".join(f"{k}={_cell(v, 80)}" for k, v in list(same.items())[:MAX_NAMED]))
+        first = sorted(same, key=lambda name: not _stems(extract_words(name)) & asked)
+        rest = f"; and {_named(first[MAX_NAMED:])}" if len(first) > MAX_NAMED else ""
+        out.append("Same in every row: " + "; ".join(f"{name}={_cell(same[name], 80)}" for name in first[:MAX_NAMED]) + rest)
     if hidden:
         out.append(f"More columns: {_named(hidden)}")
     if table.note:
@@ -325,7 +364,8 @@ class _View:
     text: str
     query: str
     rank: Rank
-    links: dict[str, None] = field(default_factory=dict)
+    left_out: dict[str, None] = field(default_factory=dict)
+    empty: dict[str, bool] = field(default_factory=dict)
     starts: list[int] = field(default_factory=list)
     shortened: bool = False
 
@@ -345,10 +385,15 @@ class _View:
         keep = None
         if len(links) >= 3:
             keep = next((key for key in _PAGE_LINKS if key in links), links[0])
-            self.links.update(dict.fromkeys(key for key in links if key != keep))
+            self.left_out.update(dict.fromkeys(key for key in links if key != keep))
+        asked = {key for key, child in value.items() if child is None and _stems(extract_words(key)) & self.asked}
+        for key, child in value.items():
+            self.empty[key] = self.empty.get(key, True) and _is_empty(child)
+        opaque = {key for key in value.keys() & _OPAQUE if not _stems(extract_words(key)) & self.asked}
+        self.left_out.update(dict.fromkeys(key for key in value if key in opaque))
         return {
             key: child for key, child in value.items()
-            if not _is_empty(child) and key not in _OPAQUE and (keep is None or key == keep or key not in links)
+            if (not _is_empty(child) or key in asked) and key not in opaque and (keep is None or key == keep or key not in links)
         }
 
     def flat(self, value: dict[str, Any], terse: bool, prefix: str = "", depth: int = 1) -> Iterator[tuple[str, str]]:
@@ -370,18 +415,34 @@ class _View:
         rows = [dict(self.flat(item, False)) for item in items]
         if sum(len(name) + len(cell) for row in rows for name, cell in row.items()) <= budget:
             return rows
-        self.shortened = True
-        return [dict(self.flat(item, True)) for item in items]
+        terse = [dict(self.flat(item, True)) for item in items]
+        self.shortened |= terse != rows
+        return terse
 
     def inline(self, value: Any) -> str:
         if isinstance(value, dict):
             return "{" + ", ".join(f"{k}: {self.inline(v)}" for k, v in self.fields(value).items()) + "}"
         if isinstance(value, list):
-            names = [_name_of(item) for item in value]
-            # A label is its name; a larger object had more to say.
-            self.shortened |= any(isinstance(item, dict) and len(item) > _SMALL_OBJECT for item in value)
-            return ", ".join(name if name is not None else self.inline(item) for name, item in zip(names, value))
+            return ", ".join(self.brief(item) if isinstance(item, dict) else self.inline(item) for item in value)
         return _scalar(value)
+
+    def brief(self, item: dict[str, Any]) -> str:
+        """An object by its name, and what is telling about it: `test (conclusion: failure)`."""
+        named = next((key for key in _NAMES if isinstance(item.get(key), (str, int))), None)
+        if named is None:
+            return self.inline(item)
+        others = {key: child for key, child in self.fields(item).items() if key != named}
+        small = len(item) <= _SMALL_OBJECT
+        telling = {
+            key: child for key, child in others.items()
+            if key not in _DECORATION and not isinstance(child, (dict, list)) and not _is_link(child)
+            and (_NESTED_RE.match(key) or (small and len(_scalar(child)) <= 60))
+        }
+        left = dict.fromkeys(key for key in others if key not in telling)
+        self.left_out.update(left)
+        self.shortened |= not left.keys() <= _DECORATION
+        about = ", ".join(f"{key}: {_scalar(child)}" for key, child in telling.items())
+        return f"{_scalar(item[named])} ({about})" if about else _scalar(item[named])
 
     def score(self, key: Any, span: Span) -> float:
         """How much a nested value has to do with the question."""
@@ -420,7 +481,16 @@ class _View:
         written: dict[str, str] = {}
         nested: list[str] = []
         room = budget
+        for first, names in self.side_by_side(shown).items():
+            rows = [dict(zip(names, map(_scalar, cells))) for cells in zip(*(shown[name] for name in names))]
+            table = render_table(Table(rows, []), int(0.7 * room), self.query, self.rank)
+            places = ", ".join(f"{name} ({self.place(spans[name])})" for name in names)
+            written[first] = f"side by side: {places}\n" + "\n".join(f" {line}" for line in table.split("\n"))
+            room -= len(written[first]) + 1
+            shown = {key: child for key, child in shown.items() if key == first or key not in names}
         for key, child in shown.items():
+            if key in written:
+                continue
             if isinstance(child, (dict, list)):
                 self.shortened = False
                 inline = self.inline(child) if spans[key][1] - spans[key][0] <= 8 * _INLINE_CHARS else None
@@ -488,6 +558,25 @@ class _View:
             cursor = index + 1
         return "\n".join(out)
 
+    def series(self, value: list[Any], span: Span, budget: int) -> str:
+        items = [_scalar(item) for item in value]
+        if len(items) <= 3:
+            return ", ".join(items)
+        limit = max(_INLINE_CHARS, min(budget, _TEXT_CHARS))
+        fit = sum(1 for size in accumulate(len(item) + 2 for item in items) if size <= limit)
+        more = f", … [+{len(items) - fit} more, {self.place(span)}]" if 0 < fit < len(items) else ""
+        shown = ", ".join(items[:fit]) if fit else self.string(", ".join(items), span, budget)
+        return f"({len(items)} items) {shown}{more}"
+
+    def side_by_side(self, value: dict[str, Any]) -> dict[str, list[str]]:
+        """Arrays of equal length that are the columns of one table, by the first of them."""
+        groups: dict[int, list[str]] = {}
+        for key, child in value.items():
+            if isinstance(child, list) and len(child) >= _MIN_SERIES and not any(isinstance(item, (dict, list)) for item in child):
+                groups.setdefault(len(child), []).append(key)
+        # Two lists of names that happen to be as long say nothing about each other.
+        return {names[0]: names for names in groups.values() if len(names) > 1 and any(map(_AXIS_RE.match, names))}
+
     def tree(self, items: list[Any], span: Span, folder: str = "") -> dict[str, tuple[str, Span]] | None:
         """The names in each folder of a file tree, or ``None`` when the list is something else."""
         if not all(isinstance(item, dict) and isinstance(item.get("name"), str) and item.keys() <= _TREE_KEYS for item in items):
@@ -505,8 +594,7 @@ class _View:
 
     def render_list(self, value: list[Any], span: Span, budget: int, depth: int) -> str:
         if not any(isinstance(item, (dict, list)) for item in value):
-            text = ", ".join(_scalar(item) for item in value)
-            return f"({len(value)} items) {self.string(text, span, budget)}" if len(value) > 3 else text
+            return self.series(value, span, budget)
         if any(isinstance(item, dict) and item.get("children") for item in value) and (folders := self.tree(value, span)):
             written = {name: f"{name}: {files}" for name, (files, _) in folders.items()}
             places = {name: place for name, (_, place) in folders.items()}
@@ -530,7 +618,10 @@ class _View:
         return "\n".join(out)
 
     def notes(self) -> str:
-        return f"\nLinks left out: {_named(list(self.links))}" if self.links else ""
+        empty = [key for key, always in self.empty.items() if always]
+        return (f"\nFields left out: {_named(list(self.left_out))}" if self.left_out else "") + (
+            f"\nEmpty: {_named(empty)}" if empty else ""
+        )
 
 
 def compact_json(text: str, budget: int, query: str, rank: Rank) -> str:

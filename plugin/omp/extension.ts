@@ -144,10 +144,13 @@ async function longOutput(tool: "bash" | "mcp", event: ToolResultEvent, ctx: Ext
   const meta = isRecord(event.details) ? event.details.meta : undefined;
   if (isRecord(meta) && meta.minimized) return undefined;
   const { body, notices } = splitNotices(contentText(event.content).split("\n"));
-  if (!isRecord(meta) || !meta.truncation) return { tool, body: body.join("\n"), notices };
+  const limits = isRecord(meta) && isRecord(meta.limits) ? meta.limits : {};
+  // omp left out the middle, or the ends of long lines, which breaks JSON.
+  const cut = (isRecord(meta) && meta.truncation) || limits.columnTruncated;
+  if (!cut) return { tool, body: body.join("\n"), notices };
 
-  // omp cut this output. Rank all of it, or a failure in the middle is lost.
-  const spill = stringField(meta.truncation, "artifactId");
+  // Rank all of it, or a failure in the middle is lost.
+  const spill = stringField(cut, "artifactId");
   const file = spill && (await ctx.sessionManager.getArtifactPath(spill));
   if (!file || (await stat(file)).size > MAX_SPILL_BYTES) return undefined;
   return {
@@ -259,6 +262,11 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
       // Nothing was cut; the engine only put a note above the output.
       const note = outcome.text.slice(0, outcome.text.length - output.body.length);
       return { content: [{ type: "text", text: note + contentText(event.content) }, ...others] };
+    }
+    if (outcome && !outcome.artifact_ref && outcome.steps.includes("unwrapped")) {
+      // The same text without the JSON around it: nothing to refer to.
+      const text = [outcome.text, ...output.notices].join("\n");
+      return text.length < contentText(event.content).length ? { content: [{ type: "text", text }, ...others] } : undefined;
     }
     const footer = outcome?.artifact_ref ? outcome.text.lastIndexOf(`\nFull output: ${outcome.artifact_ref}`) : -1;
     if (!outcome || footer < 0) return undefined;

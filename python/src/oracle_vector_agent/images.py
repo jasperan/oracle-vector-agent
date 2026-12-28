@@ -14,6 +14,10 @@ import logging
 import math
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 logger = logging.getLogger(__name__)
 
@@ -25,11 +29,13 @@ MAX_TOKENS = 1568
 HIGH_EDGE = 2576
 HIGH_TOKENS = 4784
 # Share of the fine detail that the smaller picture may lose. Up to here, neither
-# Claude nor OCR read less of 60 screenshots; from 0.4 on, Claude misread digits.
+# Claude nor OCR read less of 40 screenshots; at 0.44, Claude misread digits.
 # See docs/FILTERS.md.
 MAX_LOSS = 0.15
 MIN_REDUCTION = 0.2
 _MAX_PIXELS = 40_000_000
+# Others, such as 16-bit gray, do not survive a plain conversion.
+_MODES = {"1", "L", "LA", "P", "RGB", "RGBA"}
 _VERSION_RE = re.compile(r"claude-[a-z]+-(\d+)(?:-(\d{1,2}))?(?!\d)")
 
 
@@ -65,30 +71,43 @@ def fitting(width: int, height: int, edge: int = MAX_EDGE, most: int = MAX_TOKEN
     return size, other
 
 
+def _loss(gray: Image.Image, size: tuple[int, int]) -> float | None:
+    """The share of the fine detail that is gone at a smaller size; ``None`` for a picture without any."""
+    from PIL import Image, ImageChops, ImageFilter, ImageStat
+
+    restored = gray.resize(size, Image.Resampling.LANCZOS).resize(gray.size, Image.Resampling.BICUBIC)
+    lost = ImageStat.Stat(ImageChops.difference(gray, restored)).sum2[0]
+    detail = ImageStat.Stat(ImageChops.difference(gray, gray.filter(ImageFilter.GaussianBlur(3)))).sum2[0]
+    return lost / detail if detail else None
+
+
 def fit(data: str, model: str | None) -> Fitted | None:
     """Return a smaller version of a picture, or ``None`` when it should stay as it is."""
     if not takes_high_resolution(model):
         return None
-    from PIL import Image, ImageChops, ImageFilter, ImageStat
+    from PIL import Image, ImageOps
 
     try:
         picture = Image.open(io.BytesIO(base64.b64decode(data)))
-        width, height = picture.size
-        if width * height > _MAX_PIXELS or getattr(picture, "is_animated", False):
+        kind = picture.format
+        if math.prod(picture.size) > _MAX_PIXELS or getattr(picture, "is_animated", False) or picture.mode not in _MODES:
             return None
+        # A photo may say that it lies on its side.
+        picture = ImageOps.exif_transpose(picture)
+        width, height = picture.size
         before = tokens(*fitting(width, height, HIGH_EDGE, HIGH_TOKENS))
         size = fitting(width, height)
         after = tokens(*size)
         if after > before * (1 - MIN_REDUCTION):
             return None
-        kind = picture.format
-        gray = picture.convert("L")
-        restored = gray.resize(size, Image.Resampling.LANCZOS).resize(gray.size, Image.Resampling.BICUBIC)
-        lost = ImageStat.Stat(ImageChops.difference(gray, restored)).sum2[0]
-        detail = ImageStat.Stat(ImageChops.difference(gray, gray.filter(ImageFilter.GaussianBlur(3)))).sum2[0]
-        if lost > MAX_LOSS * detail:
+        transparent = picture.has_transparency_data
+        picture = picture.convert("RGBA" if transparent else "RGB")
+        # Black letters on nothing can only be seen on white, and white ones only on black.
+        views = [Image.alpha_composite(Image.new("RGBA", picture.size, back), picture) for back in ("white", "black")] if transparent else [picture]
+        losses = [loss for view in views if (loss := _loss(view.convert("L"), size)) is not None]
+        if not losses or max(losses) > MAX_LOSS:
             return None
-        smaller = picture.convert("RGBA" if picture.has_transparency_data else "RGB").resize(size, Image.Resampling.LANCZOS)
+        smaller = picture.resize(size, Image.Resampling.LANCZOS)
         out = io.BytesIO()
         if kind == "JPEG":
             smaller.save(out, "JPEG", quality=90)

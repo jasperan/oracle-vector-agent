@@ -18,6 +18,13 @@ const READER = /(?:^|[\s;&|(])(?:cat|sed|nl|head|tail|bat|less|more)\s/
 const command = (name) => ['sh', '-c', launcher, name]
 
 const DOCUMENT = /\.(?:pdf|docx|pptx|xlsx|ipynb)$/i
+
+/** Whether Claude Code could not show the file, unlike one that is missing or that the user refused. */
+function isUnreadable(e, r) {
+  const said = (r.text ?? '').replaceAll(e.file_path, '')
+  return /cannot read binary|too (?:many|large)|exceeds/i.test(said) && !/permission|denied|refused|not allowed/i.test(said)
+}
+
 const NOTEBOOK_CHARS = 6000
 const RECALL = 'mcp__oracle-vector-agent__read_artifact'
 
@@ -35,12 +42,12 @@ function describe(e, r) {
   const base = { tool_call_id: e.tool_use_id }
   // Claude Code sends every page of a PDF as text and as a picture, and cannot
   // open Office files. The engine reads both, unless certain pages were asked for.
-  if (e.tool === 'Read' && DOCUMENT.test(e.file_path) && !e.pages && (r.isError || r.result?.type === 'pdf')) {
+  if (e.tool === 'Read' && DOCUMENT.test(e.file_path) && !e.pages && (r.isError ? isUnreadable(e, r) : r.result?.type === 'pdf')) {
     return { ...base, tool: 'read', text: '', path: e.file_path }
   }
   // A short notebook is best as Claude Code shows it, with its pictures.
   if (e.tool === 'Read' && r.result?.type === 'notebook') {
-    return r.text.length < NOTEBOOK_CHARS ? undefined : { ...base, tool: 'read', text: '', path: e.file_path }
+    return (r.text?.length ?? 0) < NOTEBOOK_CHARS ? undefined : { ...base, tool: 'read', text: '', path: e.file_path }
   }
   if (e.tool === 'Bash') {
     const text = r.isError ? r.text : [r.result?.stdout, r.result?.stderr].filter(Boolean).join('\n')
@@ -163,12 +170,12 @@ export function register(on) {
         return r
       }
     }
-    const input = describe(e, r)
-    if (typeof input?.text !== 'string') return r
-    const opened = input.tool === 'read' && DOCUMENT.test(input.path)
-    // A short read matters once something was cut: it may show the omitted lines.
-    if (!opened && input.text.length < 800 && !CHECK.test(input.command ?? '') && !(cut && (e.tool === 'Read' || READER.test(input.command ?? '')))) return r
     try {
+      const input = describe(e, r)
+      if (typeof input?.text !== 'string') return r
+      const opened = input.tool === 'read' && DOCUMENT.test(input.path)
+      // A short read matters once something was cut: it may show the omitted lines.
+      if (!opened && input.text.length < 800 && !CHECK.test(input.command ?? '') && !(cut && (e.tool === 'Read' || READER.test(input.command ?? '')))) return r
       const [said, cwd] = await Promise.all([lastSaid($, e.agentId), $.session.cwd()])
       const run = await $.process.run(command('shape-json'), {
         // The engine has one token size for every Claude model.

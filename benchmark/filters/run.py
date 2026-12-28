@@ -2,8 +2,9 @@
 
 Each capture is a real output of a public command, API, or MCP tool. ``key.json`` has a question
 and the facts that an answer needs; an agent wrote it from the raw text, without seeing the filters.
-Three things are compared: this engine, the first and last lines at the same size, and,
-with ``--baseline``, the engine of another checkout.
+Compared are this engine, two simple ways to reach the same size (the first and last characters,
+and the lines that share the most words with the question), and, with ``--baseline``, the engine
+of another checkout.
 
     cd python && uv run python ../benchmark/filters/run.py [--rank] [--baseline /path/to/python/src] [--misses]
 
@@ -71,6 +72,20 @@ def head_tail(text: str, size: int) -> str:
     return text if len(text) <= size else f"{text[: size // 2]}\n…\n{text[-(size // 2) :]}"
 
 
+def matching_lines(text: str, question: str, size: int) -> str:
+    """The lines with the most words of the question, in their order, up to ``size``."""
+    asked = set(re.findall(r"\w{3,}", question.lower()))
+    # A single endless line would be all or nothing.
+    pieces = [line[at : at + 200] for line in text.split("\n") for at in range(0, max(len(line), 1), 200)]
+    order = sorted(range(len(pieces)), key=lambda i: (-len(asked & set(re.findall(r"\w{3,}", pieces[i].lower()))), i))
+    chosen, used = [], 0
+    for index in order:
+        if used + len(pieces[index]) + 1 <= size:
+            chosen.append(index)
+            used += len(pieces[index]) + 1
+    return "\n".join(pieces[index] for index in sorted(chosen))
+
+
 def held(facts: list[str], text: str) -> list[bool]:
     """Which facts the text still has. Spaces may differ: a table has its own."""
     flat = re.sub(r"\s+", " ", text)
@@ -91,7 +106,12 @@ def main() -> None:
     before = run(args.baseline, args.rank) if args.baseline else {}
     for group in ("tuned", "held-out"):
         names = [name for name, case in cases.items() if case["group"] == group]
-        columns = {"filters": now, "same size, ends": {n: {"text": head_tail(cases[n]["text"], len(now[n]["text"]))} for n in names}}
+        sizes = {name: len(now[name]["text"]) for name in names}
+        columns = {
+            "filters": now,
+            "ends": {n: {"text": head_tail(cases[n]["text"], sizes[n])} for n in names},
+            "word match": {n: {"text": matching_lines(cases[n]["text"], cases[n]["question"], sizes[n])} for n in names},
+        }
         if before:
             columns["baseline"] = before
         print(f"\n{group}: {len(names)} captures")
