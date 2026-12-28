@@ -74,8 +74,9 @@ section.split>.say{display:grid;gap:16px}
 .fold .cut:hover{background:#74b6cd1f}
 .fold .cut:focus-visible{outline-offset:-2px}
 .fold canvas:hover{opacity:.8}
-.fold .map{border-left:1px solid var(--line);padding:12px 10px}
-.fold canvas{display:block;width:100%;height:100%;cursor:pointer}
+.fold .map{position:relative;border-left:1px solid var(--line)}
+/* Out of the flow: drawing sets the canvas's own height, which must never push the panel taller. */
+.fold canvas{position:absolute;top:12px;left:10px;width:calc(100% - 20px);height:calc(100% - 24px);cursor:pointer}
 .fold .foot{padding:12px 20px;border-top:1px solid var(--line);font-size:14px;color:var(--third);min-height:46px}
 .fold .foot button{font:inherit;color:var(--ink);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-decoration-color:var(--third);text-underline-offset:.2em}.fold .bar u{color:var(--blue);text-decoration:none;font-variant-numeric:tabular-nums}
 .fold .foot code{color:var(--blue);font-size:13px}
