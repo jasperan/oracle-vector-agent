@@ -22,8 +22,25 @@ def savings(**changes) -> dict:
         "input_price": 1.0,
         "unpriced_tokens": 0,
         "tools": [{"tool": "bash", "events": 10, "shaped": 9, "in_tokens": 2_000_000, "out_tokens": 400_000}],
+        "filters": [
+            {"filter": "routine", "events": 4, "in_tokens": 1_000_000, "out_tokens": 100_000},
+            {"filter": "docs", "events": 2, "in_tokens": 500_000, "out_tokens": 100_000},
+            {"filter": "document", "events": 1, "in_tokens": 100_000, "out_tokens": 100_000},
+            {"filter": "progress", "events": 1, "in_tokens": 100, "out_tokens": 200},
+        ],
         **changes,
     }
+
+
+def test_report_shows_what_each_filter_saved():
+    report = render_savings(savings()).split("\n")
+    start = next(i for i, line in enumerate(report) if "What was cut" in line)
+    assert [line.split() for line in report[start + 1 : start + 3]] == [
+        ["Installs,", "builds", "4", "900,000", "90%"],
+        ["Documents", "3", "400,000", "67%"],
+    ]
+    # A note about a test run is no cut, and has no row.
+    assert report[start + 3] == ""
 
 
 def test_report_shows_tokens_and_cost():

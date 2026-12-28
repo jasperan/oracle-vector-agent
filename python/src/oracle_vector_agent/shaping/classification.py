@@ -54,6 +54,8 @@ _SEGMENT_RE = re.compile(r"&&|\|\||[;\n]")
 _RANGE_RE = re.compile(r"^(?:command\s+)?(?:sed\s+-n\s+(['\"]?)\d+(?:,\d+)?p\1(?=\s|$)|(?:head|tail)\s+(?:-n\s*|--lines=|-)\d+\b)")
 _SILENT_RE = re.compile(r"^(?:(?:cd|echo|printf|for|done)\b.*)?$")
 _EXTENSION_RE = re.compile(r"\.[A-Za-z][A-Za-z0-9]*\b")
+# For an MCP result, the command is the name of its tool. A search has a path too.
+_READS_FILE_RE = re.compile(r"read|get_?file|file_?contents?|view|open|cat(?:_|$)", re.IGNORECASE)
 _DECLARED_RE = re.compile(r"^\s*(?:def |class |function |export |func |fn )", re.MULTILINE)
 _HEADING_RE = re.compile(r"^#{1,6}\s+\S", re.MULTILINE)
 
@@ -68,6 +70,12 @@ def is_json(text: str) -> bool:
     return True
 
 
+def is_json_lines(lines: list[str]) -> bool:
+    """Whether the first lines are one JSON object each."""
+    first = [line for line in lines[:8] if line.strip()][:3]
+    return len(first) == 3 and all(line.startswith("{") and is_json(line) for line in first)
+
+
 def read_extension(input_: ShapeInput) -> str | None:
     """Return the extension of the file this call displays.
 
@@ -78,6 +86,10 @@ def read_extension(input_: ShapeInput) -> str | None:
     """
     if input_.tool == "read":
         return PurePath(input_.path or "").suffix.lower()
+    if input_.tool == "mcp" and input_.path and _READS_FILE_RE.search(input_.command or ""):
+        # A path without a known extension may be a folder.
+        extension = PurePath(input_.path).suffix.lower()
+        return extension if extension in _SOURCE_EXTENSIONS | _DOC_EXTENSIONS | TABLE_EXTENSIONS.keys() else None
     if input_.tool != "bash" or not input_.command:
         return None
     for segment in _SEGMENT_RE.split(input_.command):
@@ -134,7 +146,7 @@ def classify_output(input_: ShapeInput, lines: list[str]) -> str:
         return READ_SOURCE
     if extension in _DOC_EXTENSIONS:
         return READ_DOCS
-    if extension in TABLE_EXTENSIONS or is_json(text):
+    if extension in TABLE_EXTENSIONS or is_json(text) or is_json_lines(lines):
         return STRUCTURED
     if input_.tool == "read":
         if _is_log(lines):
@@ -146,6 +158,8 @@ def classify_output(input_: ShapeInput, lines: list[str]) -> str:
         return TEXT
     if _DIFF_RE.search(text):
         return DIFF
+    if input_.tool == "mcp" and len(_HEADING_RE.findall(text)) >= 3:
+        return READ_DOCS
     if _is_test_report(text, input_.command or ""):
         return TEST_REPORT
     return LOG if _is_log(lines) else TEXT

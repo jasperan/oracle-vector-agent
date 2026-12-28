@@ -17,6 +17,8 @@ RECALL_TOOL = "read_artifact"
 # Omitted lines the agent got by opening the file again. That call has its own
 # event with its tokens, so this one is left out of the savings.
 REOPEN_TOOL = "reopened"
+# The step of a picture that was made smaller; every other step is about text.
+IMAGE_STEP = "image"
 _SAVED = "(in_tokens - out_tokens)"
 # Adapters record the price of the model in use when the harness tells them.
 _PRICE = "JSON_VALUE(stats, '$.input_price' RETURNING NUMBER)"
@@ -303,6 +305,18 @@ class OracleArtifactStore:
                     }
                 )
             cur.execute(
+                f"""
+                SELECT JSON_VALUE(steps, '$[0]'), COUNT(*), SUM(in_tokens), SUM(out_tokens)
+                FROM vector_agent_events {where} AND shaped = 1
+                GROUP BY JSON_VALUE(steps, '$[0]') ORDER BY SUM({_SAVED}) DESC
+                """,
+                params,
+            )
+            filters = [
+                {"filter": name, "events": int(count), "in_tokens": int(tokens_in), "out_tokens": int(tokens_out)}
+                for name, count, tokens_in, tokens_out in cur
+            ]
+            cur.execute(
                 f"SELECT COUNT(DISTINCT session_id), MIN(created_at) FROM vector_agent_events {where}", params
             )
             sessions, since = cur.fetchone()
@@ -325,6 +339,7 @@ class OracleArtifactStore:
             "input_price": price,
             "unpriced_tokens": unpriced,
             "tools": tools,
+            "filters": filters,
             **counts,
         }
 

@@ -2,10 +2,11 @@
 
 Pipeline:
 1. pass small results and small or narrowed file reads through verbatim;
-2. classify the output family;
-3. compute deterministic priorities and ask the ranker about the best lines;
-4. select evidence under a char budget that grows with the input;
-5. store the original, then render kept lines with omitted-range markers.
+2. take the text out of a JSON envelope, and encoded files out of the text;
+3. classify the output family, and set routine installer and build lines aside;
+4. compute deterministic priorities and ask the ranker about the best lines;
+5. select evidence under a char budget that grows with the input;
+6. store the original, then render kept lines with omitted-range markers.
 
 Nothing is dropped unless the original was stored first.
 """
@@ -14,7 +15,8 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Mapping, Set
+from collections.abc import Callable, Mapping, Set
+from dataclasses import replace
 from typing import Any
 
 from ..tokens import count_tokens
@@ -28,15 +30,21 @@ from .classification import (
     STRUCTURED,
     TABLE_EXTENSIONS,
     TEST_REPORT,
+    TEXT,
     asks_for_range,
     classify_output,
     is_json,
     read_extension,
 )
+from .envelope import split_job_log, strip_blobs, unwrap
+from .listing import parse_columns, parse_log, parse_stat
+from .notebook import compact_notebook, is_notebook
 from .reads import declarations, headings, named_code, outline, strip_line_numbers
+from .routine import routine_lines
 from .selection import SelectionPolicy, render_selected, select_evidence
-from .signals import PASS_STATUS_RE, failure_strength, structural_prior, summarize_lines
-from .structured import compact_json, compact_table
+from .signals import PASS_STATUS_RE, exception_lines, failure_strength, structural_prior, summarize_lines
+from .snapshot import compact_snapshot
+from .structured import compact_json, compact_json_lines, compact_table, parse_json_lines, render_table
 from .types import CallContext, Scorer, ShapeInput, ShapeOutcome, Sink
 
 # Results below both limits cost more to shape than they save. A long result on
@@ -66,8 +74,14 @@ _BUDGETS = {
     DIFF: (1300, 8000, 0.35),
     READ_SOURCE: (1400, 5600, 0.112),
     READ_DOCS: (1250, 4700, 0.112),
+    STRUCTURED: (3000, 8000, 0.20),
     "text": (1250, 6000, 0.20),
 }
+# What is left of an install or a build without its routine lines is short and
+# holds the news, so up to this much of it is shown whole and never ranked.
+ROUTINE_REST_CHARS = 4000
+# A page is what the agent works on: it is shown whole up to this size.
+SNAPSHOT_CHARS = 14_000
 TEST_BUDGET = 1100
 TEST_BUDGET_PER_FAILURE = 450
 TEST_BUDGET_MAX = 9000
@@ -191,6 +205,38 @@ def _rank(
     return [0.25 * value + 0.75 * extra for value, extra in zip(base, share)]
 
 
+def _rank_units(ctx: CallContext, scorer: Scorer | None) -> Callable[[list[str]], list[float]]:
+    """Rank rows or cells, which stand for themselves: no line around them matters."""
+
+    def rank(texts: list[str]) -> list[float]:
+        base = structural_prior(texts, ctx.query)
+        if scorer is None or not ctx.query:
+            return base
+        best = sorted(range(len(texts)), key=lambda i: (-base[i], i))[:RANKER_CANDIDATES]
+        views = [f"{' '.join(texts[i].split())[:300]} |  |  | " for i in best]
+        scores = scorer.score([texts[i] for i in best], ctx, views)
+        if scores is None or len(scores) != len(best):
+            return base
+        out = [0.25 * value for value in base]
+        for index, score in zip(best, scores):
+            if math.isfinite(score):
+                out[index] += 0.75 * max(0.0, min(1.0, score))
+        return out
+
+    return rank
+
+
+class _Restoring:
+    """Stores the original of a text that was changed before it was shaped."""
+
+    def __init__(self, sink: Sink, bare: str, original: str):
+        self._sink, self._bare, self._original = sink, bare, original
+
+    def save(self, text: str, label: str) -> str:
+        # Anything else is the same JSON on lines of its own.
+        return self._sink.save(self._original if text == self._bare else _indent_json(self._original), label)
+
+
 def _finish(
     input_: ShapeInput,
     body: str,
@@ -244,6 +290,8 @@ def _finish_selection(
     *,
     first_line: int = 1,
     line_numbers: bool = False,
+    routine: Mapping[int, str] | None = None,
+    places: list[str] | None = None,
 ) -> ShapeOutcome:
     note = ""
     if first_line != 1:
@@ -256,7 +304,9 @@ def _finish_selection(
             first_line=first_line,
             line_numbers=line_numbers,
             # Source and prose mention errors without reporting any.
-            describe=summarize_lines if step in ("tests", "window") else None,
+            describe=(lambda gap: summarize_lines(lines, gap, routine or {}))
+            if step in ("tests", "window", "routine") else None,
+            places=places,
         ),
         step,
         sink,
@@ -311,11 +361,16 @@ def _strongest_failures(lines: list[str], priorities: list[float], limit: int) -
     failing = [i for i, line in enumerate(lines) if failure_strength(line) >= 0.7]
     for index in failing:
         priorities[index] = max(priorities[index], 0.9)
-    return set(sorted(failing, key=lambda i: (-priorities[i], i))[:limit])
+    causes = exception_lines(lines)
+    for index in causes:
+        priorities[index] = 1.0
+    return set(sorted({*failing, *causes}, key=lambda i: (-priorities[i], i))[:limit])
 
 
-def _select_window(kind: str, lines: list[str], priorities: list[float], size: int) -> list[int]:
-    policy = SelectionPolicy(budget_chars=_budget(kind if kind in _BUDGETS else "text", size))
+def _select_window(
+    kind: str, lines: list[str], priorities: list[float], size: int, routine: Set[int] = frozenset()
+) -> list[int]:
+    policy = SelectionPolicy(budget_chars=_budget(kind if kind in _BUDGETS else "text", size), blocked=set(routine))
     if kind == SEARCH:
         policy.mandatory = {i for i, line in enumerate(lines) if _SEARCH_HEADER_RE.match(line)}
         for index in policy.mandatory:
@@ -354,9 +409,24 @@ def shape_tool_result(
     """
     input_ = ShapeInput.parse(value)
     ctx = context or CallContext()
-    lines = display_lines(input_.text)
-    if _passes_through(input_, len(lines)):
+    if _passes_through(input_, input_.text.count("\n") + 1):
         return _unchanged(input_)
+    if inner := unwrap(input_):
+        outcome = shape_tool_result(inner, ctx, scorer, sink)
+        # The same text without its JSON escapes loses nothing.
+        return outcome if outcome.steps else _shorter(input_, inner.text, "unwrapped")
+    bare = strip_blobs(input_.text)
+    if bare != input_.text:
+        restoring = _Restoring(sink, bare, input_.text) if sink is not None else None
+        outcome = shape_tool_result(replace(input_, text=bare), ctx, scorer, restoring)
+        if outcome.steps:
+            outcome.steps.append("blobs")
+            return outcome
+        return _finish(input_, bare, "blobs", sink, {})
+    lines = display_lines(input_.text)
+    places = None
+    if input_.tool == "bash" and (log := split_job_log(lines)):
+        lines, places = log
     first_line = input_.first_line
     shown = lines
     if read_extension(input_) is not None:
@@ -371,26 +441,57 @@ def shape_tool_result(
     kind = classify_output(input_, lines)
     if kind == STRUCTURED:
         text = "\n".join(lines)
+        rank = _rank_units(ctx, scorer)
         delimiter = TABLE_EXTENSIONS.get(read_extension(input_) or "")
+        budget = _budget(STRUCTURED, len(text))
+        original = None
+        step = "structured"
         if is_json(text):
-            compact = compact_json(text, ctx.query)
-            # Give minified JSON addressable lines, so ranges can be recalled.
-            original = None if len(lines) > 1 else _indent_json(text)
+            if len(text) > 400 * len(lines):
+                # Give minified JSON addressable lines, so ranges can be recalled.
+                text = original = _indent_json(text)
+            if is_notebook(json.loads(text)):
+                step = "notebook"
+                compact = compact_notebook(text, None, rank)
+            else:
+                compact = compact_json(text, budget, ctx.query, rank)
+        elif rows := parse_json_lines(lines):
+            compact = compact_json_lines(lines, rows, budget, ctx.query, rank)
         else:
-            compact = compact_table(text, delimiter, ctx.query) if delimiter else None
-            original = None
+            compact = compact_table(text, delimiter, budget, ctx.query, rank) if delimiter else None
         if compact is not None:
-            return _finish(input_, compact, "structured", sink, {"lines_in": len(lines)}, original=original)
+            return _finish(input_, compact, step, sink, {"lines_in": len(lines)}, original=original)
 
-    size = len(input_.text)
+    if input_.tool in ("mcp", "bash") and (view := compact_snapshot(lines)):
+        return _finish_snapshot(input_, view, ctx, scorer, sink)
+    if input_.tool == "bash" and kind in (TEXT, LOG) and (
+        listing := parse_log(lines) or parse_stat(lines) or parse_columns(lines)
+    ):
+        # Whoever asks for thirty commits wants to see thirty.
+        budget = max(_budget(STRUCTURED, len(input_.text)), min(_BUDGETS[STRUCTURED][1], 110 * len(listing.rows)))
+        table = render_table(listing, budget, ctx.query, _rank_units(ctx, scorer))
+        return _finish(input_, table, "listing", sink, {"lines_in": len(lines)})
+    size = len(input_.text) if places is None else sum(map(len, lines)) + len(lines)
+    # A file or a diff may quote such lines; there they are the content.
+    routine: dict[int, str] = {}
+    if input_.tool == "bash" and kind in (TEST_REPORT, LOG, TEXT) and read_extension(input_) in (None, *OUTPUT_EXTENSIONS):
+        routine = routine_lines(lines, f"{(input_.command or '')[:2000]} {ctx.query}")
     if kind == TEST_REPORT:
-        passing = {i for i, line in enumerate(lines) if PASS_STATUS_RE.search(line)}
+        passing = {i for i, line in enumerate(lines) if PASS_STATUS_RE.search(line)} | routine.keys()
         priorities = _rank(lines, ctx, scorer, passing)
-        return _finish_selection(input_, lines, _select_tests(lines, priorities, passing), "tests", sink)
+        selected = _select_tests(lines, priorities, passing)
+        return _finish_selection(input_, lines, selected, "tests", sink, routine=routine, places=places)
+    rest = size - sum(len(lines[index]) + 1 for index in routine)
+    if routine:
+        if rest <= ROUTINE_REST_CHARS:
+            news = [index for index in range(len(lines)) if index not in routine]
+            outcome = _finish_selection(input_, lines, news, "routine", sink, routine=routine, places=places)
+            if outcome.steps:
+                return outcome
     if kind not in (READ_SOURCE, READ_DOCS, SEARCH, DIFF, LOG) and size < TEXT_PASSTHROUGH_CHARS:
         return _unchanged(input_)
     # Rank only once the scores are needed: it is a database round trip.
-    priorities = _rank(lines, ctx, scorer)
+    priorities = _rank(lines, ctx, scorer, routine.keys())
     if kind in (READ_SOURCE, READ_DOCS):
         source = kind == READ_SOURCE
         if marks := declarations(lines) if source else headings(lines):
@@ -410,11 +511,45 @@ def shape_tool_result(
     return _finish_selection(
         input_,
         shown,
-        _select_window(kind, lines, priorities, size),
-        "window",
+        _select_window(kind, lines, priorities, rest, routine.keys()),
+        "routine" if routine else "window",
         sink,
         first_line=first_line,
         line_numbers=input_.tool == "read" and renumber,
+        routine=routine,
+        places=places,
+    )
+
+
+def _finish_snapshot(
+    input_: ShapeInput, view: list[tuple[int, str]], ctx: CallContext, scorer: Scorer | None, sink: Sink | None
+) -> ShapeOutcome:
+    texts = [text for _, text in view]
+    shown: list[int] = list(range(len(view)))
+    if sum(map(len, texts)) + len(texts) > SNAPSHOT_CHARS:
+        policy = SelectionPolicy(budget_chars=SNAPSHOT_CHARS, head_lines=5, min_priority=0.0)
+        shown = select_evidence(texts, _rank(texts, ctx, scorer), policy)
+    body: list[str] = []
+    cursor = 0
+    for position in [*shown, len(view)]:
+        if position > cursor:
+            body.append(f"… [lines {view[cursor][0] + 1}-{view[position - 1][0] + 1} omitted]")
+        if position < len(view):
+            body.append(texts[position])
+        cursor = position + 1
+    return _finish(input_, "\n".join(body), "snapshot", sink, {"lines_in": input_.text.count("\n") + 1})
+
+
+def _shorter(input_: ShapeInput, text: str, step: str) -> ShapeOutcome:
+    """The same content in fewer characters; nothing to store."""
+    if len(text) >= len(input_.text) * (1.0 - MIN_REDUCTION):
+        return _unchanged(input_)
+    return ShapeOutcome(
+        text=text,
+        steps=[step],
+        stats={"chars_in": len(input_.text), "chars_out": len(text)},
+        in_tokens=count_tokens(input_.text),
+        out_tokens=count_tokens(text),
     )
 
 

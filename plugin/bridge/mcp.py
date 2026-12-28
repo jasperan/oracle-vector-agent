@@ -191,9 +191,15 @@ class Proxy:
         for block in content:
             if not isinstance(block, dict) or block.get("type") != "text" or not isinstance(block.get("text"), str):
                 continue
-            arguments = json.dumps(params.get("arguments") or {})
-            described = {"tool": "mcp", "text": block["text"], "path": None, "command": None}
-            intent = "{} {}".format(params.get("name") or "", arguments[:500])
+            given = params.get("arguments") or {}
+            path = given.get("path") if isinstance(given, dict) else None
+            described = {
+                "tool": "mcp",
+                "text": block["text"],
+                "path": path if isinstance(path, str) else None,
+                "command": params.get("name"),
+            }
+            intent = "{} {}".format(params.get("name") or "", json.dumps(given)[:500])
             try:
                 shaped = client.shape(described, self.session_id, intent)
             except client.Unavailable as exc:

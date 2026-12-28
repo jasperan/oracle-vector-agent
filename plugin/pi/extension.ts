@@ -28,6 +28,7 @@ const TOOLS: Record<string, string> = {
   ls: "ls",
 };
 const CONTEXT_MESSAGES = 80;
+const SHRUNK = "[Shown in fewer pixels. Crop the file to see a detail larger.]";
 
 function sessionMessages(ctx: ExtensionContext): unknown[] {
   return ctx.sessionManager
@@ -101,10 +102,27 @@ export default function oracleVectorAgent(pi: ExtensionAPI): void {
       inputPrice: inputPrice(ctx.model),
       model: stringField(ctx.model, "id"),
     });
-    if (!outcome) return undefined;
-    const images = event.content.filter((part) => part.type !== "text");
-    return { content: [{ type: "text", text: outcome.text }, ...images] };
+    const others = event.content.filter((part) => part.type !== "text");
+    const images = await Promise.all(others.map((part) => fitted(part, event, ctx)));
+    if (!outcome && images.every((part, index) => part === others[index])) return undefined;
+    const notes = images.flatMap((part, index) => (part === others[index] ? [] : [SHRUNK]));
+    const text = [outcome?.text ?? contentText(event.content), ...notes].filter(Boolean).join("\n");
+    return { content: [{ type: "text", text }, ...images], ...(outcome?.steps.includes("document") ? { isError: false } : {}) };
   });
+
+  type Part = ToolResultEvent["content"][number];
+
+  /** The picture in fewer pixels when it reads the same, or the part as it is. */
+  async function fitted(part: Part, event: ToolResultEvent, ctx: ExtensionContext): Promise<Part> {
+    if (part.type !== "image") return part;
+    const smaller = await workerFor(ctx).fitImage(part.data, {
+      path: stringField(event.input, "path"),
+      toolCallId: event.toolCallId,
+      inputPrice: inputPrice(ctx.model),
+      model: stringField(ctx.model, "id"),
+    });
+    return smaller ? { ...part, data: smaller.data, mimeType: smaller.mime } : part;
+  }
 
   const stats = {
     description: "Show the tokens and cost Oracle Vector Agent saved, in this session and in total",

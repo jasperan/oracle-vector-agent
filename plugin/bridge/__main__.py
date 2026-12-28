@@ -29,6 +29,9 @@ def main() -> int:
         )
         json.dump({"text": text}, sys.stdout)
         return 0
+    if command == "image-json":
+        json.dump(client.request("fit_image", **json.load(sys.stdin)), sys.stdout)
+        return 0
     if command == "expand-json":
         json.dump(mcp.read_artifact(json.load(sys.stdin)), sys.stdout)
         return 0

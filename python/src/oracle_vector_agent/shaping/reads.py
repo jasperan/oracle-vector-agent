@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections.abc import Iterable
+from itertools import takewhile
 
 from .selection import MAX_LINE_CHARS
 from .signals import STOP_WORDS
@@ -57,6 +58,9 @@ def declarations(lines: list[str]) -> list[int]:
     return [i for i, line in enumerate(lines) if _DECLARATION_RE.search(line)]
 
 
+_HOLDS_MEMBERS_RE = re.compile(r"\b(?:class|interface|trait|impl)\b")
+
+
 def named_code(lines: list[str], marks: list[int], query: str) -> list[int]:
     """The declarations the question names, then their bodies, first lines first."""
     asked = {
@@ -75,6 +79,11 @@ def named_code(lines: list[str], marks: list[int], query: str) -> list[int]:
             if cursor in known and _indent(lines[cursor]) <= _indent(lines[index]):
                 break
             found[cursor] = min(found.get(cursor, step), step)
+        if _HOLDS_MEMBERS_RE.search(lines[index]):
+            # What a class can do says more than the start of its docstring.
+            inside = list(takewhile(lambda i: _indent(lines[i]) > _indent(lines[index]), marks[bisect_right(marks, index) :]))
+            outer = min((_indent(lines[i]) for i in inside), default=0)
+            found.update((i, 0) for i in inside if _indent(lines[i]) == outer)
     return sorted(found, key=lambda i: (found[i], i))
 
 

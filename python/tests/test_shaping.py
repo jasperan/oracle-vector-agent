@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -237,10 +238,13 @@ def test_json_shows_a_field_that_only_a_late_row_has():
 
 
 def test_json_names_or_counts_the_columns_that_do_not_fit():
-    rows = [{f"c{n}": i for n in range(8)} for i in range(80)]
-    rows[70] = {f"c{n}": 70 for n in range(33)}
+    rows = [{f"c{n}": f"{i * (n + 1)} {'x' * n * 4}" for n in range(33)} for i in range(80)]
     out = shape(json.dumps(rows, indent=1), tool="bash", command="curl api")
-    assert "More columns: c8, c9, " in out.text and "c27, and 5 more" in out.text
+    header = out.text.split("\n")[0]
+    shown = set(re.findall(r"\bc\d+\b", header))
+    named = out.text.split("More columns: ")[1].split("\n")[0]
+    more = int(re.search(r"and (\d+) more$", named)[1])
+    assert shown and len(shown) + len(re.findall(r"\bc\d+\b", named)) + more == 33
 
 
 def test_ranker_rejected_lines_lose_to_ranked_ones():

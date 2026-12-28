@@ -35,6 +35,10 @@ CHECK = re.compile(
 )
 
 
+# The engine opens these itself, so it does not matter what the harness showed.
+DOCUMENT = re.compile(r"\.(?:pdf|docx|pptx|xlsx|ipynb)$", re.IGNORECASE)
+
+
 class Unavailable(Exception):
     """The daemon cannot serve this request; keep the original tool output."""
 
@@ -213,7 +217,11 @@ def shape(
     """
     text = tool_input["text"]
     # The engine passes smaller results through; skip the round trip.
-    if len(text) < 800 and not is_check(tool_input.get("command")):
+    if (
+        len(text) < 800
+        and not is_check(tool_input.get("command"))
+        and not (tool_input.get("tool") == "read" and DOCUMENT.search(tool_input.get("path") or ""))
+    ):
         reopened(tool_input, session_id)
         return None
     messages = [{"role": "assistant", "content": said}] if said else []

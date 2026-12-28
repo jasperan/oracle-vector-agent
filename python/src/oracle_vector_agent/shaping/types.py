@@ -96,6 +96,9 @@ class ShapeOutcome:
     in_tokens: int = 0
     out_tokens: int = 0
     artifact_ref: str | None = None
+    # What was stored, where it is not the text that came in: minified JSON is
+    # stored indented. Line numbers in ``text`` are about this.
+    original: str | None = None
     # First and last line of every shown run, numbered as in the artifact.
     kept: list[tuple[int, int]] = field(default_factory=list)
 
