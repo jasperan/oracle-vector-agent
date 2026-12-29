@@ -211,23 +211,16 @@ So about one fact in five is not in the short version, and the model has to read
 
 ## What it saves
 
-Shorter output is not the same as a smaller bill, so I measured the bill. An agent had to find and fix 9 bugs, 12 times with the plugin and 12 times without:
+I ran all 89 tasks of [Terminal-Bench 2.0](https://www.tbench.ai/) with **Claude Haiku 5.5** in omp, three times with the plugin and three times without. That is 267 runs of each kind, and **111.1M input tokens without the plugin against 107.3M with it**:
 
-| | Told to read the whole report | Left to work its own way | Short files |
-| --- | ---: | ---: | ---: |
-| Tool output | **−81%** | **−59%** | **−29%** |
-| Cost of the task | **−55%** | −14%, unclear | −12%, unclear |
-| Time | +9%, unclear | +36%, unclear | +42% |
-| Bugs fixed | all, with and without | all, with and without | all, with and without |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/savings-dark.svg">
+  <img alt="Terminal-Bench 2.0, 267 runs without the plugin and 267 with it. Wall-clock time: 19h 03m without, 20h 27m with, 1h 24m slower. Cost per task: $0.0190 without, $0.0181 with, 4.6% lower. Total input tokens: 111.1M without, 107.3M with, 3.8M or 3.5% avoided." src="docs/diagrams/savings-light.svg" width="100%">
+</picture>
 
-<sub>Medians. “Unclear” means that 12 runs do not show whether there is a difference at all.</sub>
+**On total input tokens, that is on par with the industry:** 3.5% fewer here, against 4.0% fewer in [JFrog Boost's published run](https://boost.jfrog.com/benchmarks/terminal-bench-2/) of the same 89 tasks. Both are compared with no plugin, and both count cached tokens each time they are sent again. Boost was measured with Claude Code and Haiku 4.5, so this is not a head-to-head test.
 
-- **It pays off when your agent reads long output whole.** Many agents already cut test reports with `tail`, and then little is left to save.
-- **It can take longer.** The agent sometimes opens lines again, which is one more step.
-- **On Terminal-Bench 2.0 I could not show a saving.** In 534 runs of its 89 tasks, with omp and Claude Haiku 5.5, the model read 11.4% less new input. Cached input (−2.9%), all input (−3.5%), output (−3.8%), cost (−4.6%) and solved tasks (63.7% against 66.7% without the plugin) differ by no more than chance can explain. Most of those tasks print little. [The full table](docs/RESULTS.md#terminal-bench-20)
-- **In my own everyday work it saves about 4.6% of the bill.** That is an [estimate from the logs of 19 sessions](docs/TOKENS.md#what-it-does-to-the-savings).
-
-The table is from version 0.4, before the filters for builds, MCP servers and pictures; Terminal-Bench ran with 0.5. [All numbers, and how I measured them](docs/RESULTS.md).
+All three of my differences are small enough to be chance: most of these tasks print little, so there was little to shorten. [Ranges, solved tasks and every run](docs/RESULTS.md#terminal-bench-20).
 
 ## Works with
 

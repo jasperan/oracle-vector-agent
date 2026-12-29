@@ -573,6 +573,59 @@ def survives(theme: str) -> None:
     p.save(f"survives-{theme}.svg")
 
 
+def savings(theme: str) -> None:
+    """Time, cost and input of Terminal-Bench 2.0, from benchmark/terminal_bench/summary.json."""
+    c = THEMES[theme]
+    found = json.loads((HERE.parent.parent / "benchmark/terminal_bench/summary.json").read_text(encoding="utf-8"))
+
+    def clock(seconds: float) -> str:
+        minutes = round(seconds / 60)
+        return f"{minutes // 60}h {minutes % 60:02d}m"
+
+    def card(title: str, note: str, pair: list[float], show, gap: str, less: str, more: str) -> tuple:
+        worse = pair[1] > pair[0]
+        return title, note, pair, [show(value) for value in pair], gap, more if worse else less, c["rule" if worse else "db"]
+
+    time, cost, tokens = found["seconds"]["total"], found["cost"]["average"], found["all_input"]["total"]
+    cards = [
+        card("Wall-clock time", "All runs added up", time, clock, clock(abs(time[1] - time[0])), "faster", "slower"),
+        card("Cost per task", "Average of all runs", cost, lambda usd: f"${usd:.4f}", f"{abs(found['cost']['change'])}%", "lower cost", "higher cost"),
+        card("Total input tokens", "All runs, new and cached", tokens, lambda n: f"{n / 1e6:.1f}M", f"{abs(tokens[1] - tokens[0]) / 1e6:.1f}M", f"tokens avoided ({abs(found['all_input']['change'])}%)", f"tokens more ({abs(found['all_input']['change'])}%)"),
+    ]
+    names = ("Without the plugin", "With the plugin")
+    said = " ".join(f"{title}: {values[0]} without the plugin, {values[1]} with it, {gap} {word}." for title, _, _, values, gap, word, _ in cards)
+    p = Picture(1000, 268, c, f"Terminal-Bench 2.0, {found['tasks']} tasks, {found['runs'][0]} runs without the plugin and {found['runs'][1]} with it. {said}")
+
+    def draw(p: Picture, x: float, y: float, w: float, item: tuple) -> None:
+        title, note, pair, values, gap, word, tone = item
+        p.rect(x, y, w, 252, c["panel"], r=8, extra=f'stroke="{c["edge"]}"')
+        p.text(x + 20, y + 32, title, c["ink"], 17, weight=600)
+        p.text(x + 20, y + 53, note, c["muted"], 14)
+        for i, (name, amount, value) in enumerate(zip(names, pair, values)):
+            top = y + 86 + i * 50
+            p.text(x + 20, top, name, c["ink" if i else "muted"], 14)
+            p.text(x + w - 20, top, value, c["ink"], 16, weight=600, anchor="end")
+            p.rect(x + 20, top + 10, (w - 40) * amount / max(pair), 10, c["db" if i else "stripe"], r=2)
+        p.text(x + 20, y + 212, gap, tone, 26, weight=600)
+        p.text(x + 20, y + 234, word, tone, 14)
+
+    for i, item in enumerate(cards):
+        draw(p, 8 + i * 332, 8, 320, item)
+
+    def narrow(p: Picture) -> None:
+        for i, (title, _, _, values, gap, word, tone) in enumerate(cards):
+            x = 6 + i * 162
+            p.text(x, 18, title, c["ink"], 16, weight=600)
+            for y, name, value in zip((42, 62), ("Without", "With"), values):
+                p.text(x, y, name, c["muted"], 14)
+                p.text(x + 138, y, value, c["ink"], 14, weight=600, anchor="end")
+            p.text(x, 96, gap, tone, 24, weight=600)
+            p.text(x, 116, word, tone, 14)
+
+    p.phone(narrow)
+    p.save(f"savings-{theme}.svg")
+
+
 def how(theme: str) -> None:
     """The whole idea in one picture: the output goes to Oracle whole and to the model short."""
     c, case = THEMES[theme], DATA["build"]
@@ -704,6 +757,7 @@ for name in THEMES:
     workbook(name)
     screenshots(name)
     survives(name)
+    savings(name)
     one_tool_call(name)
     three_questions(name)
     meaning(name)
