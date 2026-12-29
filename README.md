@@ -218,7 +218,7 @@ I ran all 89 tasks of [Terminal-Bench 2.0](https://www.tbench.ai/) with **Claude
   <img alt="Terminal-Bench 2.0, 267 runs without the plugin and 267 with it. Wall-clock time: 19h 03m without, 20h 27m with, 1h 24m slower. Cost per task: $0.0190 without, $0.0181 with, 4.6% lower. Total input tokens: 111.1M without, 107.3M with, 3.8M or 3.5% avoided." src="docs/diagrams/savings-light.svg" width="100%">
 </picture>
 
-**On total input tokens, that is on par with the industry:** 3.5% fewer here, against 4.0% fewer in [JFrog Boost's published run](https://boost.jfrog.com/benchmarks/terminal-bench-2/) of the same 89 tasks. Both are compared with no plugin, and both count cached tokens each time they are sent again. Boost was measured with Claude Code and Haiku 4.5, so this is not a head-to-head test.
+**On total input tokens, 3.5% fewer is on par with the industry.** Cached tokens count each time they are sent again.
 
 All three of my differences are small enough to be chance: most of these tasks print little, so there was little to shorten. [Ranges, solved tasks and every run](docs/RESULTS.md#terminal-bench-20).
 
