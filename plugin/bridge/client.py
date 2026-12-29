@@ -208,12 +208,14 @@ def shape(
     wrapper: Tuple[str, str] = ("", ""),
     said: str = "",
     model: Optional[str] = None,
+    recall: str = 'call the read_artifact tool with ref "{}:START-END".',
 ) -> Optional[str]:
     """Return the shaped text, or ``None`` to keep the original.
 
     ``wrapper`` is text the harness put around the output; it is kept as it is.
     ``said`` is what the agent wrote since the last prompt, and ``model`` the
-    name of the model, for its token size.
+    name of the model, for its token size. ``recall`` says how to read what was
+    left out.
     """
     text = tool_input["text"]
     # The engine passes smaller results through; skip the round trip.
@@ -230,7 +232,5 @@ def shape(
         return None
     hint = ""
     if outcome.get("artifact_ref"):
-        hint = '\nTo see omitted lines, call the read_artifact tool with ref "{}:START-END".'.format(
-            outcome["artifact_ref"].rsplit(":", 1)[0]
-        )
+        hint = "\nTo see omitted lines, " + recall.format(outcome["artifact_ref"].rsplit(":", 1)[0])
     return wrapper[0] + outcome["text"] + wrapper[1] + hint

@@ -220,7 +220,12 @@ I ran all 89 tasks of [Terminal-Bench 2.0](https://www.tbench.ai/) with **Claude
 
 **On total input tokens, 3.5% fewer is on par with the industry.** Cached tokens count each time they are sent again.
 
-All three of my differences are small enough to be chance: most of these tasks print little, so there was little to shorten. [Ranges, solved tasks and every run](docs/RESULTS.md#terminal-bench-20).
+All 534 runs together cost $9.90: $5.07 without the plugin and $4.83 with it. All three of my differences are small enough to be chance. [Ranges, solved tasks and every run](docs/RESULTS.md#terminal-bench-20).
+
+**Why so little.** There was not much to shorten. In 150 of the 267 runs with the plugin, no result was long enough. In the other 117 it shortened 227 results from 721,000 tokens to 172,000 (−76%).
+
+> [!NOTE]
+> Haiku is a small, cheap model and used few tokens here, about 0.42M input tokens per task, so every number above is small. A bigger model costs more per token, so each token you avoid is worth more. I also expect bigger models to read more input per task, and so to save more the bigger the model you choose, but I have only measured Haiku.
 
 ## Works with
 
@@ -232,11 +237,13 @@ All three of my differences are small enough to be chance: most of these tasks p
 | **Cline** | commands, reads, search | hooks get three seconds, so it ranks fewer lines |
 | **pi** | bash, read, grep, find, ls, documents, screenshots | |
 | **OpenCode** | shell, read, grep, glob | version 2 |
+| **DeepSeek Harness** | bash, read, grep, glob, MCP tools | installed per `dsh` profile; needs Node.js 24 |
 | **Qwen Code** (in part) | shell, reads, search, MCP tools | output of failing commands cannot be replaced |
 | **omp** (in part) | bash, read, MCP tools | omp already outlines source files, summarizes test runs, and caps searches, so those stay as omp made them |
 | **Crush**, any MCP client (in part) | tools of the MCP servers you proxy | built-in tools stay as they are |
+| **Capy** (in part, not yet tried in Capy) | bash | its hooks cannot replace a result, so commands run through a wrapper; [setup](docs/HARNESS-PLUGINS.md#capy) |
 
-Each was run end to end with its real binary: Claude Code and omp with a real model, the others with a scripted one. [Details and limits](docs/HARNESS-PLUGINS.md).
+Each except Capy was run end to end with its real binary: Claude Code and omp with a real model, the others with a scripted one. [Details and limits](docs/HARNESS-PLUGINS.md).
 
 ## Why a database, and not a temp file
 

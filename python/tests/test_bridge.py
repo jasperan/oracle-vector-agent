@@ -90,6 +90,44 @@ def test_hook_answers(env, daemon, harness, event, find):
     assert request["model"] == event.get("model")
 
 
+PRINT_LONG = "for i in $(seq 100); do echo line $i of a long result; done"
+
+
+def test_run_shapes_and_keeps_the_exit_code_and_directory(env, daemon, tmp_path):
+    run(env, "intent-json", stdin={"session_id": "s", "prompt": "find the slow query"})
+    ended = tmp_path / "pwd"
+    command = f"cd /usr; {PRINT_LONG}; exit 3"
+    result = run(env, "run", "--session", "s", "--pwd", str(ended), "--", command, stdin="")
+    assert result.returncode == 3
+    assert result.stdout.startswith("SHORT\nTo see omitted lines, run: ") and "read local://000007.log:START-END" in result.stdout
+    assert ended.read_text() == "/usr\n"
+    shape = next(request for request in daemon if request["op"] == "shape")
+    assert shape["intent"] == "find the slow query" and shape["input"]["command"] == command
+    assert run(env, "read", "local://000007.log:9-9", stdin="").stdout.startswith("line 9")
+
+
+def test_run_without_a_database_prints_everything(env):
+    env = {**env, "ORACLE_VECTOR_AGENT_PYTHON": "/bin/false"}
+    result = run(env, "run", "--", PRINT_LONG, stdin="")
+    assert result.stdout.splitlines() == [f"line {i} of a long result" for i in range(1, 101)] and result.returncode == 0
+
+
+def test_run_passes_on_the_output_of_a_stopped_command(env, daemon):
+    command = [sys.executable, str(BRIDGE), "run", "--", f"{PRINT_LONG}; exec sleep 30"]
+    process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, text=True)
+    time.sleep(1.5)
+    process.terminate()
+    output, _ = process.communicate(timeout=10)
+    assert output.splitlines()[-1] == "line 100 of a long result" and process.returncode == 143
+    assert not daemon
+
+
+def test_run_does_not_wait_for_a_server_left_behind(env, daemon):
+    started = time.monotonic()
+    result = run(env, "run", "--", "sleep 20 & echo started", stdin="")
+    assert result.stdout == "started\n" and time.monotonic() - started < 10
+
+
 def test_gemini_answer_says_nothing_was_blocked(env, daemon):
     event = {
         "hook_event_name": "AfterTool",

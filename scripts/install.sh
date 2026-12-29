@@ -5,13 +5,13 @@
 #   scripts/install.sh claude codex         only these
 #   scripts/install.sh --project pi         into the current project (pi, opencode)
 #
-# Agents: claude codex gemini qwen cline pi omp opencode crush
+# Agents: claude codex gemini qwen cline pi omp opencode dsh crush
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 home="${ORACLE_VECTOR_AGENT_HOME:-$HOME/.oracle-vector-agent}"
 name="oracle-vector-agent"
-supported=(claude codex gemini qwen cline pi omp opencode crush)
+supported=(claude codex gemini qwen cline pi omp opencode dsh crush)
 project=0
 agents=()
 
@@ -82,6 +82,18 @@ install_opencode() {
   if [ "$project" -eq 1 ]; then plugins="$PWD/.opencode/plugins"; fi
   mkdir -p "$plugins"
   ln -sfn "$root" "$plugins/$name"
+}
+
+install_dsh() {
+  # DeepSeek Harness installs plugins per profile: every profile there is, or its web app.
+  local folder profiles=()
+  for folder in "${DSH_HOME:-$HOME/.dsh}"/profiles/*/; do
+    if [ -f "$folder/package.json" ]; then profiles+=("$(basename "$folder")"); fi
+  done
+  if [ "${#profiles[@]}" -eq 0 ]; then profiles=(web); fi
+  for folder in "${profiles[@]}"; do
+    dsh plugin --profile "$folder" add "$root" || return 1
+  done
 }
 
 install_crush() {

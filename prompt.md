@@ -65,7 +65,7 @@ Both commands write `~/.oracle-vector-agent/config.json` (readable only by the u
 
 ## 4. Connect the coding agent
 
-Pass the name of the agent you are running in: `claude`, `codex`, `gemini`, `qwen`, `cline`, `pi`, `omp`, `opencode`, or `crush`.
+Pass the name of the agent you are running in: `claude`, `codex`, `gemini`, `qwen`, `cline`, `pi`, `omp`, `opencode`, `dsh` (DeepSeek Harness), or `crush`. Capy is [set up in its own settings](https://github.com/jasperan/oracle-vector-agent/blob/main/docs/HARNESS-PLUGINS.md#capy).
 
 ```bash
 ~/.oracle-vector-agent/src/scripts/install.sh <agent>

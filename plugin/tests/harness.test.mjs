@@ -272,6 +272,129 @@ test("OpenCode: shapes per session and materializes references", oracle, async (
   (await import("../opencode/index.ts")).shutdown();
 });
 
+/** Load the dsh plugin; returns its two listeners and what unloading it does. */
+async function dshPlugin(cwd = process.cwd()) {
+  const listeners = {};
+  let unload;
+  const { apply } = await import("../dsh/index.ts");
+  apply({
+    on: (name, listener) => (listeners[name] = listener),
+    effect: (setup) => (unload = setup()),
+    workingDirectory: { get: () => cwd },
+  });
+  const said = (kind, text) => ({ role: "user", source: { kind }, content: [{ type: "text", text }] });
+  const session = {
+    header: { id: "dsh-test" },
+    deriveMessages: () => [said("user", "Why was ada signed out?"), said("skills", "Change the button color")],
+    requestHeader: () => ({ config: { model: "deepseek-flash" } }),
+  };
+  const call = (name, input) => ({ callId: "call-1", name, arguments: input, agent: { session } });
+  const accept = async () => ({ kind: "accept" });
+  return {
+    unload,
+    call,
+    after: (exec, text, value, next = accept) =>
+      listeners["tools/post-execute"](exec, { isError: false, content: [{ type: "text", text }], value }, next),
+    read: (file_path) => listeners["tools/execute"](call("read", { file_path }), async () => "dsh reads it"),
+  };
+}
+
+test("DeepSeek Harness: shapes the whole output and keeps the exit code", oracle, async () => {
+  const dsh = await dshPlugin();
+  const log = fixture("app.log");
+  const folder = mkdtempSync(join(tmpdir(), "ova-dsh-"));
+  const spillPath = join(folder, "stdout.txt");
+  writeFileSync(spillPath, log);
+  const tail = log.slice(-500);
+  const value = { cwd: process.cwd(), stdout: { text: tail, truncated: true, spillPath }, stderr: { text: "", truncated: false } };
+  const shown = `${tail}\n[output truncated; full output: ${spillPath}]\n[exit code: 3]`;
+  const decision = await dsh.after(dsh.call("bash", { command: "cat app.log; exit 3" }), shown, value);
+  const shaped = textOf(decision.content);
+  assert.match(shaped, /401 unauthorized/);
+  assert.match(shaped, /Full output: local:\/\/\d+\.log:\d+-\d+\n\[exit code: 3\]$/);
+
+  const [id] = refIn(shaped).split(":").slice(0, 2).join(":").match(/local:\/\/\d+\.log/);
+  const recalled = await dsh.read(`${id}:91-92`);
+  assert.equal(recalled.value.path, id);
+  assert.match(recalled.value.lines[0].text, /401 unauthorized/);
+  assert.equal(recalled.value.lines[0].number, 91);
+  assert.equal((await dsh.read("local://999999999.log")).isError, true);
+  assert.equal(await dsh.read("app.log"), "dsh reads it");
+  dsh.unload();
+  rmSync(folder, { recursive: true, force: true });
+});
+
+test("DeepSeek Harness: leaves alone what is not for the model or was refused", async () => {
+  const script = `
+    console.log('{"event":"ready"}');
+    require("node:readline").createInterface({ input: process.stdin }).on("line", (line) =>
+      console.log(JSON.stringify({ id: JSON.parse(line).id, ok: true, result: { text: "SHORT", steps: ["window"] } })));`;
+  await withWorkerScript(script, async () => {
+    const dsh = await dshPlugin();
+    const log = fixture("app.log");
+    const bash = dsh.call("bash", { command: "cat app.log" });
+    assert.equal(textOf((await dsh.after(bash, log)).content), "SHORT");
+    assert.equal((await dsh.after({ ...bash, parent: {} }, log)).content, undefined);
+    assert.equal((await dsh.after(dsh.call("web_fetch", {}), log)).content, undefined);
+    const refused = { kind: "block", feedback: [] };
+    assert.equal(await dsh.after(bash, log, undefined, async () => refused), refused);
+    dsh.unload();
+  });
+});
+
+/** Load the Capy hooks as Capy does: it supplies the SDK. */
+async function capyHooks(home) {
+  const folder = mkdtempSync(join(tmpdir(), "ova-capy-"));
+  const sdk = join(folder, "node_modules/@capy/plugin-sdk");
+  mkdirSync(sdk, { recursive: true });
+  writeFileSync(join(sdk, "package.json"), '{"type":"module","exports":"./index.js"}');
+  writeFileSync(join(sdk, "index.js"), "export const definePlugin = (plugin) => plugin;");
+  writeFileSync(join(folder, "hooks.ts"), readFileSync(new URL("../capy/hooks.ts", import.meta.url)));
+  const before = process.env.ORACLE_VECTOR_AGENT_HOME;
+  process.env.ORACLE_VECTOR_AGENT_HOME = home;
+  const { default: plugin } = await import(join(folder, "hooks.ts"));
+  if (before === undefined) delete process.env.ORACLE_VECTOR_AGENT_HOME;
+  else process.env.ORACLE_VECTOR_AGENT_HOME = before;
+  rmSync(folder, { recursive: true, force: true });
+  const [hook] = plugin.hooks.beforeTool;
+  return (command) => hook.run({ tool: "bash", input: { command } }, { rootThreadId: "capy-test" })?.input.command;
+}
+
+/** A home directory with the launcher in it, as `up` leaves it. */
+function launcherHome() {
+  const home = mkdtempSync(join(tmpdir(), "ova-home-"));
+  mkdirSync(join(home, "bin"));
+  symlinkSync(fileURLToPath(new URL("../bin/oracle-vector-agent", import.meta.url)), join(home, "bin/oracle-vector-agent"));
+  return home;
+}
+
+test("Capy: leaves commands alone that change the shell, or without the engine", async () => {
+  const home = launcherHome();
+  const rewrite = await capyHooks(home);
+  for (const command of ["export A=1 && make", "source .venv/bin/activate", ". ./env", "A=1", "make; set -e", "nohup serve &", `${home}/bin/oracle-vector-agent read local://1.log:1-9`]) {
+    assert.equal(rewrite(command), undefined, command);
+  }
+  for (const command of ["cd api && pytest", "A=1 make", "git add .", "ls ."]) assert.ok(rewrite(command), command);
+  assert.equal((await capyHooks("/nonexistent"))("make"), undefined);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test("Capy: a changed command prints shaped output and keeps its effects", oracle, async () => {
+  const home = launcherHome();
+  const rewrite = await capyHooks(home);
+  const log = fileURLToPath(new URL("fixtures/app.log", import.meta.url));
+  const command = rewrite(`cd /usr; echo 'it'"'"'s'; cat ${log}; exit 3`);
+  const shell = (script) =>
+    spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...process.env, ORACLE_VECTOR_AGENT_HOME: home } });
+  const { stdout } = shell(`${command}\necho "code $? in $PWD"`);
+  assert.match(stdout, /401 unauthorized/);
+  assert.match(stdout, /code 3 in \/usr\n$/);
+  assert.ok(stdout.length < fixture("app.log").length * 0.4);
+  const [, reader, id] = stdout.match(/run: (\S+ read) (local:\/\/\d+\.log):START-END/);
+  assert.match(shell(`${reader} ${id}:1-1`).stdout, /^it's/);
+  rmSync(home, { recursive: true, force: true });
+});
+
 test("Cline: shapes each entry of a batched result", oracle, async () => {
   const { default: plugin } = await import("../cline/index.ts");
   let recall;

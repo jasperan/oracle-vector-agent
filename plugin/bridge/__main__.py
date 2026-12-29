@@ -7,6 +7,7 @@ import sys
 import client
 import hooks
 import mcp
+import run
 
 
 def main() -> int:
@@ -15,6 +16,17 @@ def main() -> int:
         return hooks.main(arguments[0])
     if command == "mcp":
         return mcp.main(arguments)
+    if command == "run":
+        return run.main(arguments)
+    if command == "read" and len(arguments) == 1:
+        answer = mcp.read_artifact({"ref": arguments[0]})
+        print(answer["content"][0]["text"], file=sys.stderr if answer["isError"] else sys.stdout)
+        return int(answer["isError"])
+    if command == "intent-json":
+        request = json.load(sys.stdin)
+        hooks.save_intent(request["session_id"], request["prompt"])
+        client.warm()
+        return 0
     if command == "warm":
         client.warm()
         return 0

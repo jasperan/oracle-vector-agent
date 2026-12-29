@@ -1,0 +1,3 @@
+- insert:
+    - id: oracle-vector-agent
+      name: ./index.ts

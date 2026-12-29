@@ -18,6 +18,7 @@
     "coding-agent",
     "context-compaction",
     "context-engineering",
+    "deepseek-harness",
     "gemini-cli",
     "langchain-oracledb",
     "langgraph-oracledb",
@@ -45,6 +46,11 @@
     "extensions": [
       "./plugin/pi/extension.ts"
     ]
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./plugin/dsh/cordis.patch.yml"
+    }
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
