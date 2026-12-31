@@ -89,11 +89,7 @@ cd python && uv run python ../benchmark/filters/run.py --misses          # no da
 
 ## How much of your work this is
 
-It depends on what your agents read, so look before you expect anything. In 45 days of my own omp sessions:
-
-- **Terminal filters: almost nothing.** Of 9,000 outputs of commands, they changed 17. I rarely install or build through an agent, and tests and logs were already covered.
-- **MCP servers: nothing.** I hardly use them. If you work with the GitHub or Playwright server, this is where the large results are.
-- **Pictures: nothing in omp,** which already shrinks them, although pictures were 30% of what my agents read.
+It depends on what your agents read, so look before you expect anything.
 
 `ova stats` shows what each filter saved for you.
 
