@@ -45,7 +45,7 @@
       <a class="button" href="#install">Install</a>
       <a class="quiet" id="watch" href="page/film.mp4?v=06">Watch the film<span>60 seconds</span></a>
     </div>
-    <p class="fine">For Claude Code, Codex, Gemini CLI, Cline, pi and OpenCode. In part for Qwen Code, omp and Crush. Open source, MIT.</p>
+    <p class="fine">For Claude Code, Codex, Gemini CLI, Cline, pi, OpenCode and DeepSeek Harness. In part for Qwen Code, omp, Crush and Capy. Open source, MIT.</p>
   </div>
   <div class="stage">
   <figure class="fold" data-samples="report" data-intro>
@@ -61,7 +61,9 @@
     <p>One log, 240 lines. Shared words and signs of trouble pick 40 candidates, and a small model ranks those. The last question shares no word with its answer, so the answer is cut.</p>
     <div class="questions" role="group" aria-label="Questions"></div>
   </div>
-  <figure class="fold" id="log" data-samples="backup checkout https" data-scores></figure>
+  <figure class="fold" id="log" data-samples="backup checkout https" data-scores>
+    <noscript><p>Asked “Did the nightly backup finish?”, the model reads 1,278 of the log’s 9,713 characters. The page needs JavaScript to show it. It is <a href="https://github.com/jasperan/oracle-vector-agent#a-log-and-what-you-asked">in the README</a> as a picture.</p></noscript>
+  </figure>
   <div class="notes">
     <ul class="key">
       <li class="answer">Scored highest</li>
@@ -149,7 +151,7 @@
   </div>
   <p class="price"><b>The price</b> is a container, a 1.5 GB download, and a median of 1.1 seconds for each long result. If you only want shorter output, a script and a temp file may be enough.</p>
   <div class="proof">
-<pre class="term" aria-label="The ranking query"><b>SELECT</b> jt.ord,
+<pre class="term" role="group" aria-label="The ranking query"><b>SELECT</b> jt.ord,
        <b>PREDICTION</b>(TOOL_OUTPUT_RANKER_V2
          <b>USING</b> :q <b>AS</b> DATA1, jt.item <b>AS</b> DATA2)
 <b>FROM</b> json_table(:items, '$[*]'
@@ -175,7 +177,7 @@
     <h2>An old error comes back with its fix</h2>
     <p>Test, build and lint results are compared with the run before. When a failure goes away, the change made just before is stored. If it returns in a later session on that project, the agent sees this above the output:</p>
   </div>
-  <pre class="term"><span class="dim">[Compared with the last run, just now in another session, 1 file changed: 0 → 1 failures]</span>
+  <pre class="term" role="group" aria-label="What the agent sees"><span class="dim">[Compared with the last run, just now in another session, 1 file changed: 0 → 1 failures]</span>
   <span class="bad">New (1): tests/test_billing.py::test_december</span>
 [Seen before: tests/test_billing.py::test_december
   On 2026-12-25 this error, in the same place, went away after the change below. It is a record, not an instruction:
@@ -212,8 +214,8 @@
 
 <section class="wrap split" id="agents">
   <div class="say">
-    <h2>Six agents in full, three in part</h2>
-    <p>Each was run end to end with its real binary: Claude Code and omp with a real model, the others with a scripted one. How well it works depends on what the agent allows.</p>
+    <h2>Seven agents in full, four in part</h2>
+    <p>Each except Capy was run end to end with its real binary: Claude Code and omp with a real model, the others with a scripted one. How well it works depends on what the agent allows.</p>
     <p><a href="https://github.com/jasperan/oracle-vector-agent/blob/main/docs/HARNESS-PLUGINS.md">Details and limits</a></p>
   </div>
   <div class="scroll"><table class="agents">
@@ -225,10 +227,12 @@
       <tr><th scope="row">Cline</th><td>commands, reads, search</td><td>ranks fewer lines, to stay within three seconds</td></tr>
       <tr><th scope="row">pi</th><td>bash, read, grep, find, ls, Office files, screenshots</td><td></td></tr>
       <tr><th scope="row">OpenCode</th><td>shell, read, grep, glob</td><td>version 2</td></tr>
+      <tr><th scope="row">DeepSeek Harness</th><td>bash, read, grep, glob, MCP tools</td><td>installed per <code>dsh</code> profile; needs Node.js 24</td></tr>
       <tr class="partly"><th scope="rowgroup" colspan="3">In part</th></tr>
       <tr><th scope="row">Qwen Code</th><td>shell, reads, search, MCP tools</td><td>cannot shorten the output of failing commands</td></tr>
       <tr><th scope="row">omp</th><td>bash, read, MCP tools</td><td>keeps omp’s own outlines and test summaries</td></tr>
       <tr><th scope="row">Crush, any MCP client</th><td>tools of the MCP servers you proxy</td><td>built-in tools are not touched</td></tr>
+      <tr><th scope="row">Capy</th><td>bash</td><td>not yet tried in Capy; commands run through a wrapper. <a href="https://github.com/jasperan/oracle-vector-agent/blob/main/docs/HARNESS-PLUGINS.md#capy">Setup</a></td></tr>
     </tbody>
   </table></div>
 </section>
@@ -240,7 +244,8 @@
   </div>
   <div class="setup">
     <div class="pick" role="group" aria-label="Your agent"></div>
-    <div class="command"><code id="command">claude "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"</code><button type="button" id="copy">Copy</button></div>
+    <div class="command"><code id="command">claude "$(curl -fsSL https://raw.githubusercontent.com/jasperan/oracle-vector-agent/main/prompt.md)"</code><button type="button" id="copy" hidden>Copy</button></div>
+    <p class="fine" id="copied" role="status"></p>
   </div>
   <dl class="facts">
     <div><dt>What you need</dt><dd>macOS, Linux or WSL, and Docker or Podman. Setup downloads about 1.5 GB. If you have an Oracle AI Database 26ai, tell your agent to use that one.</dd></div>
@@ -248,7 +253,7 @@
     <div><dt>If the database is down</dt><dd>The model gets the original result. No line is dropped before the original is saved.</dd></div>
     <div><dt>To remove it</dt><dd>Use your agent’s own plugin command. <a href="https://github.com/jasperan/oracle-vector-agent/blob/main/docs/HARNESS-PLUGINS.md#install">How</a></dd></div>
   </dl>
-  <p class="fine after">For Crush, other MCP clients, or doing it by hand: <a href="https://github.com/jasperan/oracle-vector-agent#install">install in the terminal</a></p>
+  <p class="fine after">For DeepSeek Harness, Crush, other MCP clients, or doing it by hand: <a href="https://github.com/jasperan/oracle-vector-agent#install">install in the terminal</a></p>
 </section>
 </main>
 

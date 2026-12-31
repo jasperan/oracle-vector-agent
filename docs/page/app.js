@@ -28,7 +28,7 @@ class Fold {
     this.view = make("div", "view");
     this.view.tabIndex = 0;
     this.view.setAttribute("role", "region");
-    this.view.setAttribute("aria-label", "What the model reads. Tab to the first gap, then use the arrow keys.");
+    this.view.setAttribute("aria-label", `What the model reads of ${SAMPLES[this.names[0]].command}. Tab to the first gap, then use the arrow keys.`);
     this.rows = make("div", "rows");
     this.view.append(this.rows);
     this.map = make("canvas");
@@ -326,21 +326,40 @@ const picks = Object.entries(AGENTS).map(([name, start]) => {
   button.addEventListener("click", () => {
     picks.forEach((b) => b.setAttribute("aria-pressed", b === button));
     command.textContent = `${start} ${PROMPT}`;
+    copied.className = "fine";
+    copied.textContent = "";
   });
   return button;
 });
 document.querySelector(".setup .pick").append(...picks);
-document.querySelector("#copy").addEventListener("click", async (event) => {
-  const button = event.currentTarget;
+const copy = document.querySelector("#copy");
+const copied = document.querySelector("#copied");
+let reset;
+copy.hidden = false;
+copy.addEventListener("click", async () => {
+  clearTimeout(reset);
+  copied.className = "fine";
   try {
     await navigator.clipboard.writeText(command.textContent);
-    button.textContent = "Copied";
+    copy.textContent = copied.textContent = "Copied";
   } catch {
     getSelection().selectAllChildren(command);
-    button.textContent = "Selected";
+    copy.textContent = "Selected";
+    copied.classList.add("failed");
+    copied.textContent = "Your browser did not allow copying. The command is selected, so you can copy it yourself.";
   }
-  setTimeout(() => (button.textContent = "Copy"), 1600);
+  reset = setTimeout(() => {
+    copy.textContent = "Copy";
+    if (!copied.classList.contains("failed")) copied.textContent = "";
+  }, 1600);
 });
+
+// A box that scrolls sideways needs a tab stop, or the keyboard cannot reach its end. Not every browser adds one.
+const reach = new ResizeObserver((entries) => entries.forEach(({ target }) => {
+  const scrolls = target.scrollWidth > target.clientWidth && getComputedStyle(target).overflowX === "auto";
+  scrolls ? (target.tabIndex = 0) : target.removeAttribute("tabindex");
+}));
+document.querySelectorAll("pre:not(.was), .pair, .scroll").forEach((el) => reach.observe(el));
 
 for (const row of document.querySelectorAll(".bars div")) {
   const track = make("i");
