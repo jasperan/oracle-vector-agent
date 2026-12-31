@@ -416,7 +416,7 @@ It can also be trained on your own misses, on your machine, with `ranker train`.
 
 ## Documentation
 
-| | |
+| File | What is in it |
 | --- | --- |
 | [`prompt.md`](prompt.md) | Setup instructions for agents |
 | [`docs/FILTERS.md`](docs/FILTERS.md) | What is shortened, how, and how much of the answer survives |
